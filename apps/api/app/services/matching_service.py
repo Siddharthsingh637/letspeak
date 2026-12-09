@@ -7,7 +7,7 @@ from datetime import UTC, datetime, timedelta
 
 from fastapi import HTTPException
 
-from app.auth import UserOut
+from app.core.security import UserOut
 from app.db import connect, immediate_transaction
 from app.schemas.matching import ActiveMatchOut, MatchingStateOut, MatchPartnerOut
 from app.schemas.room import RoomTopicOut
@@ -56,15 +56,25 @@ def build_active_match(
         "SELECT id, full_name FROM users WHERE id = ?", (partner_id,)
     ).fetchone()
     partner_queue = conn.execute(
-        "SELECT proficiency FROM matching_queue WHERE user_id = ?", (partner_id,)
+        "SELECT q.proficiency, p.share_proficiency"
+        " FROM matching_queue q LEFT JOIN user_profiles p ON p.user_id = q.user_id"
+        " WHERE q.user_id = ?",
+        (partner_id,),
     ).fetchone()
 
     partner_name = partner_row["full_name"] if partner_row else "Speaking partner"
-    partner_level = (
-        partner_queue["proficiency"]
-        if partner_queue and partner_queue["proficiency"]
-        else "Any level"
+    share_proficiency = (
+        partner_queue is None
+        or partner_queue["share_proficiency"] is None
+        or bool(partner_queue["share_proficiency"])
     )
+    partner_level = "Prefer not to say"
+    if share_proficiency:
+        partner_level = (
+            partner_queue["proficiency"]
+            if partner_queue and partner_queue["proficiency"]
+            else "Any level"
+        )
 
     return ActiveMatchOut(
         match_id=match_row["match_id"],
@@ -394,35 +404,7 @@ def end_match(match_id: str, user: UserOut) -> ActiveMatchOut:
                 " WHERE id = ?",
                 (now.isoformat(), row["id"]),
             )
-            elapsed = max(
-                int((now - datetime.fromisoformat(row["created_at"])).total_seconds()),
-                60,
-            )
-            user_a = conn.execute(
-                "SELECT id, full_name FROM users WHERE id = ?", (row["user_a_id"],)
-            ).fetchone()
-            user_b = conn.execute(
-                "SELECT id, full_name FROM users WHERE id = ?", (row["user_b_id"],)
-            ).fetchone()
-            name_a = user_a["full_name"] if user_a else "Partner"
-            name_b = user_b["full_name"] if user_b else "Partner"
-
-            for uid, partner_name in ((row["user_a_id"], name_b), (row["user_b_id"], name_a)):
-                conn.execute(
-                    "INSERT INTO speaking_sessions"
-                    " (user_id, session_type, reference_id, topic_label, topic_category,"
-                    "  partner_summary, duration_seconds, created_at)"
-                    " VALUES (?, 'match', ?, ?, ?, ?, ?, ?)",
-                    (
-                        uid,
-                        row["match_id"],
-                        row["topic_label"],
-                        row["topic_category"],
-                        partner_name,
-                        elapsed,
-                        now.isoformat(),
-                    ),
-                )
+            _record_match_history(conn, row, now)
             row = conn.execute(
                 "SELECT * FROM speaking_matches WHERE id = ?", (row["id"],)
             ).fetchone()
@@ -430,7 +412,7 @@ def end_match(match_id: str, user: UserOut) -> ActiveMatchOut:
         return build_active_match(conn, row, user.id)
 
 
-def block_user(blocker: UserOut, blocked_user_id: int) -> None:
+def block_user(blocker: UserOut, blocked_user_id: int) -> list[str]:
     if blocker.id == blocked_user_id:
         raise HTTPException(status_code=400, detail="You cannot block yourself.")
     now = _now().isoformat()
@@ -445,9 +427,54 @@ def block_user(blocker: UserOut, blocked_user_id: int) -> None:
             " VALUES (?, ?, ?)",
             (blocker.id, blocked_user_id, now),
         )
+        matches = conn.execute(
+            "SELECT * FROM speaking_matches WHERE status = 'active'"
+            " AND ((user_a_id = ? AND user_b_id = ?) OR (user_a_id = ? AND user_b_id = ?))",
+            (blocker.id, blocked_user_id, blocked_user_id, blocker.id),
+        ).fetchall()
+        ended_match_ids = [str(match["match_id"]) for match in matches]
+        ended_at = datetime.fromisoformat(now)
+        for match in matches:
+            conn.execute(
+                "UPDATE speaking_matches SET status = 'ended', ended_at = ? WHERE id = ?",
+                (now, match["id"]),
+            )
+            _record_match_history(conn, match, ended_at)
+    return ended_match_ids
+
+
+def _record_match_history(
+    conn: sqlite3.Connection, match: sqlite3.Row, ended_at: datetime
+) -> None:
+    elapsed = max(
+        int((ended_at - datetime.fromisoformat(match["created_at"])).total_seconds()),
+        60,
+    )
+    users = conn.execute(
+        "SELECT id, full_name FROM users WHERE id IN (?, ?)",
+        (match["user_a_id"], match["user_b_id"]),
+    ).fetchall()
+    names = {int(item["id"]): str(item["full_name"]) for item in users}
+    name_a = names.get(match["user_a_id"], "Partner")
+    name_b = names.get(match["user_b_id"], "Partner")
+    ended_at_iso = ended_at.isoformat()
+
+    for user_id, partner_name in (
+        (match["user_a_id"], name_b),
+        (match["user_b_id"], name_a),
+    ):
         conn.execute(
-            "UPDATE speaking_matches SET status = 'ended', ended_at = ?"
-            " WHERE status = 'active'"
-            "   AND ((user_a_id = ? AND user_b_id = ?) OR (user_a_id = ? AND user_b_id = ?))",
-            (now, blocker.id, blocked_user_id, blocked_user_id, blocker.id),
+            "INSERT INTO speaking_sessions"
+            " (user_id, session_type, reference_id, topic_label, topic_category,"
+            "  partner_summary, duration_seconds, created_at)"
+            " VALUES (?, 'match', ?, ?, ?, ?, ?, ?)",
+            (
+                user_id,
+                match["match_id"],
+                match["topic_label"],
+                match["topic_category"],
+                partner_name,
+                elapsed,
+                ended_at_iso,
+            ),
         )

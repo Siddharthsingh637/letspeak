@@ -6,7 +6,7 @@ from datetime import UTC, datetime, timedelta
 
 from fastapi import HTTPException
 
-from app.auth import UserOut
+from app.core.security import UserOut
 from app.db import connect, immediate_transaction
 from app.schemas.room import (
     InvitePreviewOut,

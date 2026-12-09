@@ -4,7 +4,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, WebSocket, WebSocketDisconnect
 
-from app.auth import COOKIE_NAME, UserOut, get_current_user, get_user_from_token
+from app.core.security import COOKIE_NAME, UserOut, get_current_user, get_user_from_token
 from app.db import connect
 from app.schemas.matching import (
     ActiveMatchOut,
@@ -94,6 +94,7 @@ async def end_match(
             "ended_by": current_user.id,
         },
     )
+    await match_ws_manager.close_channel(match_id)
     return detail
 
 
@@ -102,7 +103,17 @@ async def block_user(
     payload: BlockUserRequest,
     current_user: Annotated[UserOut, Depends(get_current_user)],
 ) -> None:
-    matching_service.block_user(current_user, payload.blocked_user_id)
+    ended_match_ids = matching_service.block_user(current_user, payload.blocked_user_id)
+    for match_id in ended_match_ids:
+        await match_ws_manager.broadcast(
+            match_id,
+            {
+                "type": "match_ended",
+                "ended_by": current_user.id,
+                "reason": "blocked",
+            },
+        )
+        await match_ws_manager.close_channel(match_id, reason="Match ended by block")
 
 
 @ws_router.websocket("/ws/matching")

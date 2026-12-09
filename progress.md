@@ -218,3 +218,119 @@ Status: IN PROGRESS
    - CodeRabbit review.
 
 Status: IN PROGRESS
+
+2026-12-08
+Task: Project setup and local startup
+Status: IN PROGRESS
+Files modified: progress.md
+Implementation details: Installed JavaScript workspace dependencies with pnpm 10.24.0 from the existing lockfile. Python API dependency installation is underway with uv and a compatible Python 3.14 interpreter. No application source files were changed.
+Commands executed: pnpm install (completed successfully); UV_CACHE_DIR=/private/tmp/letspeak-uv-cache uv sync (in progress).
+Tests performed: None yet. Installation is not the same as runtime verification.
+Test results: Pending.
+Bugs discovered: The system python3 is 3.9.6 and is below the project minimum; uv selected Python 3.14.3. Initial uv cache location was not writable in this environment, so the cache was redirected to /private/tmp.
+Bugs fixed: None.
+CodeRabbit findings: Not applicable; no application code changes.
+Remaining issues: Finish uv sync, start frontend and API, and verify their local endpoints.
+Next development step: Complete Python dependency installation, then run both development servers and check health responses.
+
+2026-12-08
+Task: Project setup and local startup
+Status: TESTED
+Files modified: progress.md
+Implementation details: Installed all JavaScript and Python dependencies. Started the Next.js development server at http://127.0.0.1:3000 and FastAPI at http://127.0.0.1:8000. API startup initialized the SQLite database. Both servers remain running in the development sessions.
+Commands executed: pnpm install; UV_CACHE_DIR=/private/tmp/letspeak-uv-cache uv sync; Next.js dev server; uvicorn app.main:app --reload --host 127.0.0.1 --port 8000; curl checks for both services.
+Tests performed: HTTP availability check for the web root and API health route.
+Test results: Web returned HTTP 200. API /health returned {"status":"ok"}. No automated test suite or build checks were run.
+Bugs discovered: Local network checks from the restricted command environment could not access the servers; the checks succeeded with approved local network access.
+Bugs fixed: None.
+CodeRabbit findings: Not run; this setup task made no application code changes.
+Remaining issues: None for local startup. Runtime sessions are attached to this Codex session and may stop when the session ends.
+Next development step: Open http://127.0.0.1:3000 to use the web app; API docs are at http://127.0.0.1:8000/docs.
+
+2026-12-08
+Task: Codebase understanding, Graphify analysis, and backend architecture planning
+Status: COMPLETED (analysis and planning documents only)
+Files created:
+- docs/architecture/codebase-audit.md
+- docs/architecture/ui-to-backend-map.md
+- docs/architecture/backend-architecture.md
+- docs/architecture/implementation-roadmap.md
+- graphify-out/ (generated knowledge graph; not application code)
+Files modified: progress.md
+Implementation details: Read AGENTS.md, progress history, root workspace config, frontend routes/components, and the FastAPI app. No APIs, models, migrations, or frontend behavior were changed. GSD planner skill was used to shape the roadmap. Executable GSD plans were not created and the executor was not run.
+Graphify: The `graphify` command was not on PATH and `python3 -m pip show graphify` found nothing. Installed the official package `graphifyy` 0.9.128 with `uv tool install graphifyy` (binary at `~/.local/bin/graphify`). Did not run `graphify install` (that writes agent skill files). Ran `graphify extract . --code-only` and `graphify cluster-only . --no-label` at the repo root. Result: 769 nodes, 2032 edges, 27 communities, 0 import cycles, graph written for commit ba36813. Report: graphify-out/GRAPH_REPORT.md. Queries covered auth/session, matching, and rooms. Conclusions were checked against source. The graph is an aid, not the authority.
+Decisions:
+- Do not rebuild auth, topics, solo history, matching, rooms, or WebRTC signaling. They already exist.
+- Next product slice is durable user profile/settings, which the UI currently stores only in localStorage.
+- Keep SQLite and FastAPI WebSockets for app events. Do not add Redis, PostgreSQL, or a custom media server in that slice.
+- Video media stays browser WebRTC (STUN-only mesh today). LiveKit or TURN is a later reliability phase, separate from room membership.
+- Room capacity and shared topic selection stay server-enforced. Invite tokens should be hashed in a later hardening phase.
+- Assistant, messages, vocabulary, and AI feedback stay unimplemented until a real producer exists.
+Unknowns and blockers:
+- No TURN or media vendor is configured, so some networks will fail calls. Not measured in this task.
+- Matching has a queue upsert race and block-without-history behavior documented but not fixed.
+- `grapify` in apps/web/package.json is an unused dependency and is not Graphify.
+- API env vars have no apps/api/.env.example.
+- This pass did not re-run the app, the unittest module, typecheck, or a browser session.
+CodeRabbit findings: Not run. Not applicable. Documentation and a generated graph only. No application logic diff.
+Remaining issues: Implementation is waiting for approval. graphify-out/ is local analysis output and was not committed.
+Next development step: After approval, implement GET/PATCH profile persistence for the settings screen (roadmap Phase 1). Do not start matching, rooms, video, or AI work in that change.
+
+2026-12-08
+Task: Backend architecture and implementation review
+Status: IN PROGRESS
+Files modified: progress.md
+Implementation details: Read AGENTS.md, README.md, progress.md, and all files under docs/architecture before implementation. Consulted the available Graphify report and verified its relationship findings against source. GSD CLI and Graphify CLI are not available in this environment; .gsd contains templates and examples only. The architecture roadmap recommends moving current code incrementally, adding user profile persistence, and hardening current flows rather than scaffolding unused modules.
+Plan: First move the shared authenticated-user schema/dependency to app/core/security.py without changing endpoint behavior. Add the documented authenticated profile GET/PATCH slice using new profile, interest, and goal tables, env documentation, and CORS PATCH support. Fix the matching insert SQL binding defect and block-session history gap identified by source review. Add focused API regression coverage and run backend tests, Ruff, and strict mypy. Do not add provider-dependent assistant, messages, mail, Redis, PostgreSQL, or media-server features without configured integrations.
+Files planned: apps/api/app/core/security.py; apps/api/app/modules/users package; apps/api/app/db.py; existing API routers/services; apps/api/tests/test_api_e2e.py; apps/api/.env.example; apps/api/app/main.py.
+Tests performed: Baseline backend tests, Ruff, and mypy pending.
+Test results: Pending.
+Bugs discovered: Matching create SQL has a placeholder/parameter mismatch. Blocked active matches do not write speaking history. User profile settings have no server persistence.
+Bugs fixed: None yet.
+CodeRabbit findings: Review tool availability pending.
+Remaining issues: Baseline validation and implementation.
+Next development step: Run baseline backend tests and static checks before editing.
+
+2026-12-08
+Task: Backend architecture and implementation review
+Status: IN PROGRESS
+Files modified: progress.md
+Implementation details: Baseline validation completed. The existing end-to-end suite passes when run with local port permission. Strict mypy passes. Ruff reports one pre-existing BLE001 issue in the test server startup loop. Source re-check corrected an initial suspected match INSERT defect: its nine placeholders correctly match its nine parameters, and the existing match test exercises that path. No SQL change will be made there.
+Commands executed: uv run python -m unittest discover -s tests -v (with approved local networking); uv run ruff check .; uv run mypy app.
+Tests performed: Existing API end-to-end suite (3 tests).
+Test results: 3 tests passed. Baseline Ruff failed on broad Exception handling in tests/test_api_e2e.py. Baseline mypy passed.
+Bugs discovered: Profile preferences are not persisted. Blocking an active match ends it without writing progress history. Solo session recording accepts unknown topic ids and trusts client-supplied topic text. Matching always returns partner proficiency regardless of the profile privacy flag.
+Bugs fixed: None yet. The earlier suspected SQL parameter issue was disproved and is not treated as a bug.
+CodeRabbit findings: CodeRabbit CLI and MCP review integration are unavailable in this environment.
+Remaining issues: Implement the scoped backend changes, targeted tests, and manual review.
+Next development step: Add shared core security/config modules and authenticated user profile persistence.
+
+2026-12-08
+Task: Backend architecture and implementation review
+Status: IN PROGRESS
+Files created: apps/api/app/core/__init__.py; apps/api/app/core/config.py; apps/api/app/core/security.py; apps/api/app/modules/__init__.py; apps/api/app/modules/users/__init__.py; apps/api/app/modules/users/router.py; apps/api/app/modules/users/schemas.py; apps/api/app/modules/users/service.py; apps/api/.env.example
+Files modified: apps/api/app/auth.py; apps/api/app/db.py; apps/api/app/main.py; apps/api/app/routers/matching.py; apps/api/app/routers/rooms.py; apps/api/app/routers/sessions.py; apps/api/app/routers/topics.py; apps/api/app/services/matching_service.py; apps/api/app/services/room_service.py; apps/api/app/services/topic_service.py; apps/api/tests/test_api_e2e.py; progress.md
+Implementation details: Extracted the shared authenticated-user model, cookie handling, and session lookup to app/core/security.py. Added centralized CORS and secure-cookie configuration. Added authenticated GET/PATCH /users/me/profile backed by user_profiles, user_interests, and user_goals, with server validation and transaction-safe updates. Matching now honors saved proficiency privacy. Match session history uses one transaction helper for normal end and block. Solo session recording rejects unknown topic ids and records canonical topic data. Added env example. Test coverage now includes profile defaults, patch validation, isolation, canonical topics, privacy, and block history. Corrected the profile initializer to seed defaults only when the profile row is first created so clearing goals persists.
+Commands executed: Baseline test, Ruff, and mypy; implementation commands are being verified.
+Tests performed: Focused API tests and static checks pending.
+Test results: Pending.
+Bugs discovered: Initial source suspicion about the match INSERT count was disproved by checking its exact placeholders and parameters. Confirmed behavioral gaps addressed in this slice: no profile persistence, client-trusted solo topic metadata, ignored proficiency privacy, and no speaking history on block.
+Bugs fixed: The above confirmed behavior gaps have implementation changes; validation pending.
+CodeRabbit findings: CodeRabbit CLI and review integration unavailable here; manual source review is in progress.
+Remaining issues: Run and resolve Ruff, strict mypy, and the API end-to-end suite; inspect final diff.
+Next development step: Run the changed backend checks and fix any regressions.
+
+2026-12-08
+Task: Backend architecture and implementation review
+Status: TESTED
+Files created: apps/api/.env.example; apps/api/app/core/__init__.py; apps/api/app/core/config.py; apps/api/app/core/security.py; apps/api/app/modules/__init__.py; apps/api/app/modules/users/__init__.py; apps/api/app/modules/users/router.py; apps/api/app/modules/users/schemas.py; apps/api/app/modules/users/service.py
+Files modified: apps/api/app/auth.py; apps/api/app/db.py; apps/api/app/main.py; apps/api/app/routers/matching.py; apps/api/app/routers/rooms.py; apps/api/app/routers/sessions.py; apps/api/app/routers/topics.py; apps/api/app/services/matching_service.py; apps/api/app/services/room_service.py; apps/api/app/services/topic_service.py; apps/api/app/websocket/room_events.py; apps/api/tests/test_api_e2e.py; progress.md
+Implementation details: Shared auth identity/session helpers and environment settings now live in app/core. Added transactional, per-user profile GET/PATCH persistence with field validation, bounded interests/goals, safe static SQL mappings, user isolation, and default preferences. Added CORS PATCH and an API environment example. Matching respects the proficiency privacy preference. Match end and block share one history writer; block informs both connected clients and closes the signaling channel. Solo sessions validate topic ids against the authoritative catalog and save canonical topic text. Profile defaults are seeded only when the profile is first created.
+Commands executed: uv run --no-sync ruff check .; uv run --no-sync mypy app; uv run --no-sync python -m unittest discover -s tests -v; uv run --no-sync python -m compileall -q app; git diff --check; live curl checks for /health, /openapi.json, and PATCH CORS preflight.
+Tests performed: API end-to-end suite (4 tests), Ruff, strict mypy, compile check, live API route and CORS checks.
+Test results: All 4 end-to-end tests passed. Ruff passed. Strict mypy passed for 22 source files. Compile check passed. Live /health and /openapi.json returned HTTP 200; OpenAPI advertises GET and PATCH /users/me/profile; PATCH preflight returned HTTP 200 and allowed PATCH.
+Bugs discovered: No user-profile API or persistence; match blocking skipped progress history and left signaling sockets open; solo-session input accepted forged topic ids and client-supplied topic descriptions; matching responses ignored the proficiency privacy setting. One initial suspected match SQL binding bug was rechecked and was not a defect.
+Bugs fixed: Added profile persistence and validation, recorded history on every active match end path including block, sent match-ended and closed live signaling channels, honored proficiency privacy, and validated/normalized solo topics from the server catalog. Narrowed a broad exception handler and closed HTTPError response objects in the end-to-end test harness.
+CodeRabbit findings: CodeRabbit could not be run because neither its CLI nor a connected review tool is available in this environment. Manual source and diff review was performed. No unresolved critical or high-severity issue was found in the reviewed changes.
+Remaining issues: The frontend settings screen is still backed by localStorage and is not wired to the new profile API. Existing-table schema changes still need a migration runner before they are introduced. Assistant and inbox features remain unavailable until their provider and persistence are implemented. Invite-token hashing remains a roadmap item.
+Next development step: Connect the settings client to GET/PATCH /users/me/profile, then continue with the room-invite storage hardening phase.

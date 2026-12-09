@@ -3,11 +3,12 @@
 from datetime import UTC, datetime, timedelta
 from typing import Annotated
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
-from app.auth import UserOut, get_current_user
+from app.core.security import UserOut, get_current_user
 from app.db import connect, immediate_transaction
+from app.services.topic_service import get_topic_by_id
 
 router = APIRouter(prefix="/sessions", tags=["sessions"])
 
@@ -62,6 +63,10 @@ async def record_solo_session(
     payload: RecordSoloSessionRequest,
     current_user: Annotated[UserOut, Depends(get_current_user)],
 ) -> SoloSessionOut:
+    topic = get_topic_by_id(payload.topic_id)
+    if topic is None:
+        raise HTTPException(status_code=422, detail="Choose a topic from the topic catalog.")
+
     now_iso = datetime.now(UTC).isoformat()
     with immediate_transaction() as conn:
         cur = conn.execute(
@@ -72,9 +77,9 @@ async def record_solo_session(
             (
                 current_user.id,
                 payload.topic_id,
-                payload.topic_label,
-                payload.topic_category,
-                payload.topic_prompt,
+                topic["label"],
+                topic["category"],
+                topic["prompt"],
                 payload.duration_seconds,
                 1 if payload.used_camera else 0,
                 1 if payload.used_mic else 0,
@@ -90,16 +95,16 @@ async def record_solo_session(
             (
                 current_user.id,
                 str(session_id),
-                payload.topic_label,
-                payload.topic_category,
+                topic["label"],
+                topic["category"],
                 payload.duration_seconds,
                 now_iso,
             ),
         )
     return SoloSessionOut(
         id=session_id,
-        topic_label=payload.topic_label,
-        topic_category=payload.topic_category,
+        topic_label=topic["label"],
+        topic_category=topic["category"],
         duration_seconds=payload.duration_seconds,
         used_camera=payload.used_camera,
         used_mic=payload.used_mic,

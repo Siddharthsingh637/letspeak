@@ -2,21 +2,19 @@
 
 import json
 import logging
-import os
 from dataclasses import dataclass, field
 from typing import Any
 
 from fastapi import WebSocket, WebSocketDisconnect
+
+from app.core.config import cors_origins
 
 logger = logging.getLogger(__name__)
 _WS_SEND_ERRORS = (WebSocketDisconnect, RuntimeError, OSError)
 
 
 def allowed_ws_origins() -> set[str]:
-    configured = os.environ.get(
-        "LETSPEAK_CORS_ORIGINS", "http://localhost:3000,http://127.0.0.1:3000"
-    )
-    return {origin.strip().rstrip("/") for origin in configured.split(",") if origin.strip()}
+    return {origin.rstrip("/") for origin in cors_origins()}
 
 
 def is_valid_ws_origin(websocket: WebSocket) -> bool:
@@ -177,6 +175,16 @@ class PeerChannelManager:
                 dead_users.append((uid, peer.websocket))
         for uid, ws in dead_users:
             await self.disconnect(channel_id, uid, ws)
+
+    async def close_channel(
+        self, channel_id: str, *, code: int = 4001, reason: str = "Session ended"
+    ) -> None:
+        peers = self._channels.pop(channel_id, {})
+        for peer in peers.values():
+            try:
+                await peer.websocket.close(code=code, reason=reason)
+            except _WS_SEND_ERRORS as exc:
+                logger.debug("Ignoring match socket close error: %s", exc)
 
 
 class MatchingSocketManager:
