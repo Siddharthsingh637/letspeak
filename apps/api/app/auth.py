@@ -9,10 +9,8 @@ the token itself, in an httpOnly cookie.
 import base64
 import hashlib
 import hmac
-import os
 import re
 import secrets
-import sqlite3
 from datetime import UTC, datetime, timedelta
 from typing import Annotated
 
@@ -20,21 +18,19 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, field_validator
 
+from app.core.security import (
+    COOKIE_NAME,
+    UserOut,
+    _token_hash,
+    clear_session_cookie,
+    get_current_user,
+    set_session_cookie,
+)
 from app.db import connect as _connect
 
-COOKIE_NAME = "letspeak_session"
 SESSION_LIFETIME = timedelta(days=7)
 _PBKDF2_ITERATIONS = 600_000
 _EMAIL_PATTERN = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]{2,}$")
-
-
-def _cookie_secure() -> bool:
-    return os.environ.get("LETSPEAK_COOKIE_SECURE", "").strip().lower() in {
-        "1",
-        "true",
-        "yes",
-    }
-
 
 # ---------------------------------------------------------------- passwords
 
@@ -112,17 +108,7 @@ class LoginRequest(BaseModel):
         return _normalize_email(value)
 
 
-class UserOut(BaseModel):
-    id: int
-    full_name: str
-    email: str
-
-
 # ------------------------------------------------------------------ sessions
-
-def _token_hash(token: str) -> str:
-    return hashlib.sha256(token.encode("utf-8")).hexdigest()
-
 
 def _create_session(user_id: int) -> str:
     token = secrets.token_urlsafe(32)
@@ -148,65 +134,6 @@ def _delete_session(token: str) -> None:
             "DELETE FROM sessions WHERE token_hash = ?", (_token_hash(token),)
         )
         conn.commit()
-
-
-def _user_out(row: sqlite3.Row) -> UserOut:
-    return UserOut(id=row["id"], full_name=row["full_name"], email=row["email"])
-
-
-def get_user_from_token(token: str | None) -> UserOut | None:
-    if not token:
-        return None
-    now = datetime.now(UTC)
-    conn = _connect()
-    try:
-        row = conn.execute(
-            "SELECT users.id, users.full_name, users.email, sessions.expires_at"
-            " FROM sessions JOIN users ON users.id = sessions.user_id"
-            " WHERE sessions.token_hash = ?",
-            (_token_hash(token),),
-        ).fetchone()
-        if row is None:
-            return None
-        expires_at = datetime.fromisoformat(row["expires_at"])
-        if expires_at <= now:
-            conn.execute(
-                "DELETE FROM sessions WHERE token_hash = ?", (_token_hash(token),)
-            )
-            conn.commit()
-            return None
-        return _user_out(row)
-    finally:
-        conn.close()
-
-
-def _get_current_user(request: Request) -> UserOut:
-    token = request.cookies.get(COOKIE_NAME)
-    if not token:
-        raise HTTPException(status_code=401, detail="Not signed in.")
-    user = get_user_from_token(token)
-    if user is None:
-        raise HTTPException(status_code=401, detail="Not signed in or session expired.")
-    return user
-
-
-def get_optional_current_user(request: Request) -> UserOut | None:
-    return get_user_from_token(request.cookies.get(COOKIE_NAME))
-
-
-get_current_user = _get_current_user
-
-
-def _set_session_cookie(response: Response, token: str) -> None:
-    response.set_cookie(
-        COOKIE_NAME,
-        token,
-        max_age=int(SESSION_LIFETIME.total_seconds()),
-        path="/",
-        httponly=True,
-        samesite="lax",
-        secure=_cookie_secure(),
-    )
 
 
 # -------------------------------------------------------------------- routes
@@ -249,7 +176,7 @@ async def signup(payload: SignupRequest) -> JSONResponse:
         },
         status_code=201,
     )
-    _set_session_cookie(response, token)
+    set_session_cookie(response, token, int(SESSION_LIFETIME.total_seconds()))
     return response
 
 
@@ -268,14 +195,18 @@ async def login(payload: LoginRequest) -> JSONResponse:
         raise HTTPException(status_code=401, detail="Invalid email or password.")
 
     token = _create_session(row["id"])
-    response = JSONResponse(content=_user_out(row).model_dump())
-    _set_session_cookie(response, token)
+    response = JSONResponse(
+        content=UserOut(
+            id=row["id"], full_name=row["full_name"], email=row["email"]
+        ).model_dump()
+    )
+    set_session_cookie(response, token, int(SESSION_LIFETIME.total_seconds()))
     return response
 
 
 @router.get("/me")
 async def me(
-    current_user: Annotated[UserOut, Depends(_get_current_user)],
+    current_user: Annotated[UserOut, Depends(get_current_user)],
 ) -> UserOut:
     return current_user
 
@@ -286,5 +217,5 @@ async def logout(request: Request) -> Response:
     if token:
         _delete_session(token)
     response = Response(status_code=204)
-    response.delete_cookie(COOKIE_NAME, path="/")
+    clear_session_cookie(response)
     return response

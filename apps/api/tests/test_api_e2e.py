@@ -49,7 +49,8 @@ class ApiClient:
                 raw = resp.read().decode("utf-8")
                 return resp.status, json.loads(raw) if raw else None
         except urllib.error.HTTPError as err:
-            raw = err.read().decode("utf-8")
+            with err:
+                raw = err.read().decode("utf-8")
             return err.code, json.loads(raw) if raw else None
 
     def cookie_header(self) -> str:
@@ -97,7 +98,7 @@ class LetspeakApiTests(unittest.TestCase):
                 with urllib.request.urlopen(f"{cls.base_url}/health", timeout=1) as r:
                     if r.status == 200:
                         return
-            except Exception:
+            except (urllib.error.URLError, TimeoutError):
                 time.sleep(0.15)
         raise RuntimeError("Uvicorn test server failed to start")
 
@@ -123,26 +124,113 @@ class LetspeakApiTests(unittest.TestCase):
 
     def test_solo_session_and_progress(self) -> None:
         c1, _ = self._signup("Solo Speaker", f"solo.{time.time_ns()}@example.com")
-        st, _ = c1.request(
+        st, saved = c1.request(
             "POST",
             "/sessions/solo",
             {
                 "topic_id": "technology-0",
-                "topic_label": "Artificial Intelligence",
-                "topic_category": "Technology",
-                "topic_prompt": "Test prompt",
+                "topic_label": "Client supplied label",
+                "topic_category": "Client supplied category",
+                "topic_prompt": "Client supplied prompt",
                 "duration_seconds": 125,
                 "used_camera": True,
                 "used_mic": True,
             },
         )
         self.assertEqual(st, 201)
+        assert isinstance(saved, dict)
+        self.assertEqual(saved["topic_label"], "Artificial Intelligence")
+        self.assertEqual(saved["topic_category"], "Technology")
+        st, _ = c1.request(
+            "POST",
+            "/sessions/solo",
+            {
+                "topic_id": "forged-topic",
+                "topic_label": "Forged",
+                "topic_category": "Technology",
+                "duration_seconds": 125,
+            },
+        )
+        self.assertEqual(st, 422)
         st, prog = c1.request("GET", "/sessions/progress")
         self.assertEqual(st, 200)
         assert isinstance(prog, dict)
         self.assertEqual(prog["total_sessions"], 1)
         self.assertEqual(prog["total_minutes"], 2)
         self.assertEqual(prog["topics_explored"], 1)
+
+    def test_user_profile_defaults_updates_validation_and_isolation(self) -> None:
+        ts = time.time_ns()
+        owner, _ = self._signup("Profile Owner", f"profile.{ts}@example.com")
+        other, _ = self._signup("Other User", f"other.{ts}@example.com")
+        anonymous = ApiClient(self.base_url)
+
+        status, _ = anonymous.request("GET", "/users/me/profile")
+        self.assertEqual(status, 401)
+
+        status, defaults = owner.request("GET", "/users/me/profile")
+        self.assertEqual(status, 200)
+        assert isinstance(defaults, dict)
+        self.assertEqual(defaults["interests"], ["Technology", "Travel", "Lifestyle"])
+        self.assertEqual(defaults["speaking_goals"], ["Build speaking confidence"])
+        self.assertEqual(defaults["preferred_duration"], 15)
+
+        changes: dict[str, object] = {
+            "full_name": " Updated Name ",
+            "bio": "  Practicing every day.  ",
+            "proficiency": "Advanced (C1–C2)",
+            "speaking_goals": ["Think faster in English", "Travel & cultural exchange"],
+            "interests": ["Science", "Business"],
+            "preferred_duration": 30,
+            "notify_session_reminders": False,
+            "notify_partner_messages": True,
+            "notify_weekly_summary": True,
+            "privacy_show_online_status": False,
+            "privacy_share_proficiency": False,
+        }
+        status, updated = owner.request("PATCH", "/users/me/profile", changes)
+        self.assertEqual(status, 200)
+        assert isinstance(updated, dict)
+        self.assertEqual(updated["full_name"], "Updated Name")
+        self.assertEqual(updated["bio"], "Practicing every day.")
+        self.assertEqual(updated["interests"], ["Science", "Business"])
+        self.assertEqual(updated["speaking_goals"], changes["speaking_goals"])
+        self.assertFalse(updated["privacy_share_proficiency"])
+
+        status, _ = owner.request("PATCH", "/users/me/profile", {"speaking_goals": []})
+        self.assertEqual(status, 200)
+        status, empty_goals = owner.request("GET", "/users/me/profile")
+        self.assertEqual(status, 200)
+        assert isinstance(empty_goals, dict)
+        self.assertEqual(empty_goals["speaking_goals"], [])
+
+        for invalid in (
+            {"full_name": " "},
+            {"bio": "x" * 281},
+            {"proficiency": "Fluent-ish"},
+            {"interests": []},
+            {"interests": ["Science", "Unknown"]},
+            {"preferred_duration": 12},
+            {"speaking_goals": ["Invented goal"]},
+            {"privacy_share_proficiency": None},
+        ):
+            status, _ = owner.request("PATCH", "/users/me/profile", invalid)
+            self.assertEqual(status, 422, msg=f"Expected 422 for {invalid!r}")
+
+        status, _ = owner.request(
+            "PATCH", "/users/me/profile", {"bio": "must not persist", "interests": []}
+        )
+        self.assertEqual(status, 422)
+        status, after_invalid = owner.request("GET", "/users/me/profile")
+        self.assertEqual(status, 200)
+        assert isinstance(after_invalid, dict)
+        self.assertEqual(after_invalid["bio"], "Practicing every day.")
+
+        status, other_profile = other.request("GET", "/users/me/profile")
+        self.assertEqual(status, 200)
+        assert isinstance(other_profile, dict)
+        self.assertEqual(other_profile["full_name"], "Other User")
+        self.assertNotEqual(other_profile["interests"], ["Science", "Business"])
 
     def test_rooms_capacity_invites_and_shared_wheel(self) -> None:
         ts = time.time_ns()
@@ -270,8 +358,13 @@ class LetspeakApiTests(unittest.TestCase):
     def test_speak_and_match_rules(self) -> None:
         ts = time.time_ns()
         u1, u1_id = self._signup("Match One", f"m1.{ts}@example.com")
-        u2, _ = self._signup("Match Two", f"m2.{ts}@example.com")
+        u2, u2_id = self._signup("Match Two", f"m2.{ts}@example.com")
         u3, u3_id = self._signup("Blocked User", f"m3.{ts}@example.com")
+
+        st, _ = u1.request(
+            "PATCH", "/users/me/profile", {"privacy_share_proficiency": False}
+        )
+        self.assertEqual(st, 200)
 
         # u1 blocks u3
         st, _ = u1.request("POST", "/matching/block", {"blocked_user_id": u3_id})
@@ -297,6 +390,8 @@ class LetspeakApiTests(unittest.TestCase):
         self.assertEqual(st, 200)
         assert isinstance(s3, dict)
         self.assertEqual(s3["status"], "searching")
+        st, _ = u3.request("POST", "/matching/cancel")
+        self.assertEqual(st, 204)
 
         # u2 starts matching -> matches u1, both get exact same topic
         st, s2 = u2.request(
@@ -313,6 +408,7 @@ class LetspeakApiTests(unittest.TestCase):
         partner = match_obj["partner"]
         assert isinstance(partner, dict)
         self.assertEqual(partner["user_id"], u1_id)
+        self.assertEqual(partner["proficiency"], "Prefer not to say")
 
         st, s1_poll = u1.request("GET", "/matching/status")
         self.assertEqual(st, 200)
@@ -325,6 +421,78 @@ class LetspeakApiTests(unittest.TestCase):
         self.assertEqual(st, 200)
         assert isinstance(ended, dict)
         self.assertEqual(ended["status"], "ended")
+
+        st, s1_again = u1.request(
+            "POST",
+            "/matching/start",
+            {
+                "interests": ["Technology"],
+                "proficiency": "Advanced (C1–C2)",
+                "duration_minutes": 15,
+            },
+        )
+        self.assertEqual(st, 200)
+        assert isinstance(s1_again, dict)
+        self.assertEqual(s1_again["status"], "searching")
+        st, s2_again = u2.request(
+            "POST",
+            "/matching/start",
+            {
+                "interests": ["Technology"],
+                "proficiency": "Intermediate (B1–B2)",
+                "duration_minutes": 15,
+            },
+        )
+        self.assertEqual(st, 200)
+        assert isinstance(s2_again, dict)
+        match_again = s2_again["match"]
+        assert isinstance(match_again, dict)
+        partner_again = match_again["partner"]
+        assert isinstance(partner_again, dict)
+        self.assertEqual(partner_again["proficiency"], "Prefer not to say")
+
+        match_again_id = str(match_again["match_id"])
+
+        async def block_active_call() -> None:
+            async with (
+                websockets.connect(
+                    f"{self.ws_base}/ws/matches/{match_again_id}",
+                    additional_headers={"Cookie": u1.cookie_header()},
+                ) as ws1,
+                websockets.connect(
+                    f"{self.ws_base}/ws/matches/{match_again_id}",
+                    additional_headers={"Cookie": u2.cookie_header()},
+                ) as ws2,
+            ):
+                async def next_of_type(
+                    ws: websockets.ClientConnection, target: str
+                ) -> dict[str, object]:
+                    for _ in range(8):
+                        event = json.loads(await asyncio.wait_for(ws.recv(), timeout=3))
+                        if event.get("type") == target:
+                            return event
+                    raise AssertionError(f"Did not receive {target}")
+
+                await asyncio.gather(
+                    next_of_type(ws1, "match_snapshot"),
+                    next_of_type(ws2, "match_snapshot"),
+                )
+                block_status, _ = u1.request(
+                    "POST", "/matching/block", {"blocked_user_id": u2_id}
+                )
+                self.assertEqual(block_status, 204)
+                ended_events = await asyncio.gather(
+                    next_of_type(ws1, "match_ended"),
+                    next_of_type(ws2, "match_ended"),
+                )
+                self.assertTrue(all(event.get("reason") == "blocked" for event in ended_events))
+
+        asyncio.run(block_active_call())
+        for client in (u1, u2):
+            st, history = client.request("GET", "/sessions/progress")
+            self.assertEqual(st, 200)
+            assert isinstance(history, dict)
+            self.assertEqual(history["total_sessions"], 2)
 
 
 if __name__ == "__main__":

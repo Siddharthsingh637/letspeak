@@ -78,6 +78,45 @@ def init_db() -> None:
         )
         conn.execute(
             """
+            CREATE TABLE IF NOT EXISTS user_profiles (
+                user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+                bio TEXT NOT NULL DEFAULT '' CHECK(length(bio) <= 280),
+                proficiency TEXT NOT NULL DEFAULT 'Intermediate (B1–B2)',
+                preferred_duration_minutes INTEGER NOT NULL DEFAULT 15
+                    CHECK(preferred_duration_minutes IN (10, 15, 20, 30)),
+                show_online INTEGER NOT NULL DEFAULT 1 CHECK(show_online IN (0, 1)),
+                share_proficiency INTEGER NOT NULL DEFAULT 1
+                    CHECK(share_proficiency IN (0, 1)),
+                notify_session_reminders INTEGER NOT NULL DEFAULT 1
+                    CHECK(notify_session_reminders IN (0, 1)),
+                notify_partner_messages INTEGER NOT NULL DEFAULT 1
+                    CHECK(notify_partner_messages IN (0, 1)),
+                notify_weekly_summary INTEGER NOT NULL DEFAULT 0
+                    CHECK(notify_weekly_summary IN (0, 1)),
+                updated_at TEXT NOT NULL
+            )
+            """
+        )
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS user_interests (
+                user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                category TEXT NOT NULL,
+                PRIMARY KEY (user_id, category)
+            )
+            """
+        )
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS user_goals (
+                user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                goal TEXT NOT NULL,
+                PRIMARY KEY (user_id, goal)
+            )
+            """
+        )
+        conn.execute(
+            """
             CREATE TABLE IF NOT EXISTS user_blocks (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 blocker_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,

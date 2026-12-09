@@ -5,7 +5,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel
 
-from app.auth import UserOut, get_current_user
+from app.core.security import UserOut, get_current_user
 from app.services.topic_service import (
     TOPIC_CATEGORIES,
     TopicItem,

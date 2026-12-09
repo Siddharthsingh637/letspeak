@@ -347,6 +347,14 @@ def get_topics_for_categories(categories: list[str] | None = None) -> list[Topic
     return items
 
 
+def get_topic_by_id(topic_id: str) -> TopicItem | None:
+    """Return a canonical catalog topic for an id, if one exists."""
+    for topic in get_topics_for_categories(list(TOPIC_CATEGORIES)):
+        if topic["id"] == topic_id:
+            return topic
+    return None
+
+
 def get_wheel_topics(categories: list[str] | None = None, limit: int = 8) -> list[TopicItem]:
     active = normalize_categories(categories)
     buckets: list[list[TopicItem]] = []

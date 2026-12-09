@@ -1,0 +1,1 @@
+{"excludes": ["node_modules", ".next", "public", "graphify-out", ".git", ".turbo", "apps/api/data", "pnpm-lock.yaml"], "code_only": true}

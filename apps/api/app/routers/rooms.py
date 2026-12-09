@@ -4,7 +4,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, WebSocket, WebSocketDisconnect
 
-from app.auth import (
+from app.core.security import (
     COOKIE_NAME,
     UserOut,
     get_current_user,
