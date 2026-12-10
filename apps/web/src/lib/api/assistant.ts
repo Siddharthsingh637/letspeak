@@ -1,4 +1,4 @@
-import { BACKEND_CAPABILITIES, ServiceUnavailableError } from "./capabilities";
+import { apiRequest } from "./client";
 
 export type AssistantRole = "user" | "assistant";
 
@@ -7,6 +7,7 @@ export type AssistantMessage = {
   role: AssistantRole;
   content: string;
   createdAt: string;
+  conversationId?: string;
 };
 
 export const SUGGESTED_PROMPTS = [
@@ -42,23 +43,34 @@ export function getDailyTip(date = new Date()) {
 }
 
 /**
- * Integration boundary for the letspeak AI English companion.
- *
- * Throws ServiceUnavailableError until FastAPI /assistant endpoints are implemented,
- * ensuring the UI never passes off scripted text as live AI output.
+ * Sends messages through FastAPI; provider credentials never reach the browser.
  */
 export async function sendAssistantPrompt(
-  _history: AssistantMessage[],
-  _prompt: string,
+  history: AssistantMessage[],
+  prompt: string,
+  conversationId?: string,
 ): Promise<AssistantMessage> {
-  void _history;
-  void _prompt;
-  if (!BACKEND_CAPABILITIES.assistant) {
-    throw new ServiceUnavailableError(
-      "assistant",
-      "The letspeak AI companion backend is not connected yet. Once the FastAPI assistant service is active, your prompts will receive tailored feedback and conversation prep here.",
-    );
-  }
-
-  throw new ServiceUnavailableError("assistant", "AI assistant service is offline.");
+  const result = await apiRequest<{
+    reply: string;
+    conversation_id: string;
+    created_at: string;
+  }>(
+    "/api/v1/assistant/chat",
+    {
+      method: "POST",
+      body: JSON.stringify({
+        message: prompt,
+        conversation_id: conversationId,
+        history: history.map(({ role, content }) => ({ role, content })),
+      }),
+    },
+    70_000,
+  );
+  return {
+    id: crypto.randomUUID(),
+    conversationId: result.conversation_id,
+    role: "assistant",
+    content: result.reply,
+    createdAt: result.created_at,
+  };
 }

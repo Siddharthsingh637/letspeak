@@ -19,6 +19,11 @@ uv sync
 cd ../..
 ```
 
+Copy `apps/web/.env.example` to `apps/web/.env.local` and
+`apps/api/.env.example` to `apps/api/.env` before configuring integrations. See
+[development setup](docs/setup/development-setup.md) for environment variables,
+Prisma Postgres, Alembic, the optional AI provider, and validation commands.
+
 ## Development
 
 Run both apps from the repository root:

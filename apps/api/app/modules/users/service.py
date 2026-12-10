@@ -1,12 +1,11 @@
 """Persistence and business rules for account-owned learner preferences."""
 
-import sqlite3
 from datetime import UTC, datetime
 
 from fastapi import HTTPException
 
 from app.core.security import UserOut
-from app.db import immediate_transaction
+from app.db import DatabaseSession, immediate_transaction
 from app.modules.users.schemas import (
     UserProfileOut,
     UserProfilePatch,
@@ -16,23 +15,23 @@ DEFAULT_INTERESTS = ("Technology", "Travel", "Lifestyle")
 DEFAULT_GOALS = ("Build speaking confidence",)
 
 
-def _ensure_profile(conn: sqlite3.Connection, user_id: int, now: str) -> None:
+def _ensure_profile(conn: DatabaseSession, user_id: int, now: str) -> None:
     cursor = conn.execute(
         "INSERT OR IGNORE INTO user_profiles (user_id, updated_at) VALUES (?, ?)",
         (user_id, now),
     )
     if cursor.rowcount == 1:
         conn.executemany(
-            "INSERT INTO user_interests (user_id, category) VALUES (?, ?)",
-            ((user_id, category) for category in DEFAULT_INTERESTS),
+            "INSERT INTO user_interests (user_id, category, position) VALUES (?, ?, ?)",
+            ((user_id, category, position) for position, category in enumerate(DEFAULT_INTERESTS)),
         )
         conn.executemany(
-            "INSERT INTO user_goals (user_id, goal) VALUES (?, ?)",
-            ((user_id, goal) for goal in DEFAULT_GOALS),
+            "INSERT INTO user_goals (user_id, goal, position) VALUES (?, ?, ?)",
+            ((user_id, goal, position) for position, goal in enumerate(DEFAULT_GOALS)),
         )
 
 
-def _load_profile(conn: sqlite3.Connection, user_id: int) -> UserProfileOut:
+def _load_profile(conn: DatabaseSession, user_id: int) -> UserProfileOut:
     row = conn.execute(
         "SELECT u.full_name, u.email, p.bio, p.proficiency,"
         " p.preferred_duration_minutes, p.notify_session_reminders,"
@@ -44,11 +43,11 @@ def _load_profile(conn: sqlite3.Connection, user_id: int) -> UserProfileOut:
     if row is None:
         raise HTTPException(status_code=404, detail="User account not found.")
     interests = conn.execute(
-        "SELECT category FROM user_interests WHERE user_id = ? ORDER BY rowid",
+        "SELECT category FROM user_interests WHERE user_id = ? ORDER BY position",
         (user_id,),
     ).fetchall()
     goals = conn.execute(
-        "SELECT goal FROM user_goals WHERE user_id = ? ORDER BY rowid", (user_id,)
+        "SELECT goal FROM user_goals WHERE user_id = ? ORDER BY position", (user_id,)
     ).fetchall()
     return UserProfileOut(
         full_name=row["full_name"],
@@ -95,9 +94,7 @@ def update_profile(user: UserOut, patch: UserProfilePatch) -> UserProfileOut:
             )
 
         profile_updates = {
-            column_names[field]: int(value) if isinstance(value, bool) else value
-            for field, value in updates.items()
-            if field in column_names
+            column_names[field]: value for field, value in updates.items() if field in column_names
         }
         if profile_updates:
             assignments = ", ".join(f"{column} = ?" for column in profile_updates)
@@ -114,14 +111,20 @@ def update_profile(user: UserOut, patch: UserProfilePatch) -> UserProfileOut:
         if "interests" in updates:
             conn.execute("DELETE FROM user_interests WHERE user_id = ?", (user.id,))
             conn.executemany(
-                "INSERT INTO user_interests (user_id, category) VALUES (?, ?)",
-                ((user.id, category) for category in updates["interests"]),
+                "INSERT INTO user_interests (user_id, category, position) VALUES (?, ?, ?)",
+                (
+                    (user.id, category, position)
+                    for position, category in enumerate(updates["interests"])
+                ),
             )
         if "speaking_goals" in updates:
             conn.execute("DELETE FROM user_goals WHERE user_id = ?", (user.id,))
             conn.executemany(
-                "INSERT INTO user_goals (user_id, goal) VALUES (?, ?)",
-                ((user.id, goal) for goal in updates["speaking_goals"]),
+                "INSERT INTO user_goals (user_id, goal, position) VALUES (?, ?, ?)",
+                (
+                    (user.id, goal, position)
+                    for position, goal in enumerate(updates["speaking_goals"])
+                ),
             )
         if updates:
             conn.execute(

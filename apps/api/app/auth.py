@@ -1,9 +1,8 @@
 """Email/password authentication for Let'sSpeak.
 
-Storage is a small SQLite database (stdlib only — no new dependencies):
-passwords are hashed with PBKDF2-HMAC-SHA256, and sessions are opaque random
-tokens whose SHA-256 hash is stored server-side. The browser only ever sees
-the token itself, in an httpOnly cookie.
+Passwords use PBKDF2-HMAC-SHA256 and session tokens are opaque random values
+whose SHA-256 hashes are stored in PostgreSQL. The browser sees the token only
+in an httpOnly cookie.
 """
 
 import base64
@@ -33,6 +32,7 @@ _PBKDF2_ITERATIONS = 600_000
 _EMAIL_PATTERN = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]{2,}$")
 
 # ---------------------------------------------------------------- passwords
+
 
 def hash_password(password: str) -> str:
     salt = secrets.token_bytes(16)
@@ -72,6 +72,7 @@ _DUMMY_HASH = hash_password(secrets.token_urlsafe(32))
 
 # ------------------------------------------------------------------- models
 
+
 def _normalize_email(value: str) -> str:
     normalized = value.strip().lower()
     if not _EMAIL_PATTERN.match(normalized):
@@ -110,6 +111,7 @@ class LoginRequest(BaseModel):
 
 # ------------------------------------------------------------------ sessions
 
+
 def _create_session(user_id: int) -> str:
     token = secrets.token_urlsafe(32)
     now = datetime.now(UTC)
@@ -130,9 +132,7 @@ def _create_session(user_id: int) -> str:
 
 def _delete_session(token: str) -> None:
     with _connect() as conn:
-        conn.execute(
-            "DELETE FROM sessions WHERE token_hash = ?", (_token_hash(token),)
-        )
+        conn.execute("DELETE FROM sessions WHERE token_hash = ?", (_token_hash(token),))
         conn.commit()
 
 
@@ -144,17 +144,14 @@ router = APIRouter(prefix="/auth", tags=["auth"])
 @router.post("/signup", status_code=201)
 async def signup(payload: SignupRequest) -> JSONResponse:
     with _connect() as conn:
-        existing = conn.execute(
-            "SELECT id FROM users WHERE email = ?", (payload.email,)
-        ).fetchone()
+        existing = conn.execute("SELECT id FROM users WHERE email = ?", (payload.email,)).fetchone()
         if existing is not None:
             raise HTTPException(
                 status_code=409,
                 detail="An account with this email already exists. Try logging in.",
             )
         cursor = conn.execute(
-            "INSERT INTO users (full_name, email, password_hash, created_at)"
-            " VALUES (?, ?, ?, ?)",
+            "INSERT INTO users (full_name, email, password_hash, created_at) VALUES (?, ?, ?, ?)",
             (
                 payload.full_name,
                 payload.email,
@@ -196,9 +193,7 @@ async def login(payload: LoginRequest) -> JSONResponse:
 
     token = _create_session(row["id"])
     response = JSONResponse(
-        content=UserOut(
-            id=row["id"], full_name=row["full_name"], email=row["email"]
-        ).model_dump()
+        content=UserOut(id=row["id"], full_name=row["full_name"], email=row["email"]).model_dump()
     )
     set_session_cookie(response, token, int(SESSION_LIFETIME.total_seconds()))
     return response

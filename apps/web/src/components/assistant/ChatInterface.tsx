@@ -1,9 +1,10 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { AssistantIcon } from "@/components/icons/AppIcons";
 import { sendAssistantPrompt, type AssistantMessage } from "@/lib/api/assistant";
-import { ServiceUnavailableError } from "@/lib/api/capabilities";
+import { ApiError } from "@/lib/api/client";
+import { fetchAssistantStatus } from "@/lib/api/health";
 import { ChatInput } from "./ChatInput";
 import { ChatMessage } from "./ChatMessage";
 import { SuggestedPrompts } from "./SuggestedPrompts";
@@ -22,10 +23,31 @@ export function ChatInterface() {
   const [sending, setSending] = useState(false);
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
   const [lastPrompt, setLastPrompt] = useState<string | null>(null);
+  const [assistantConfigured, setAssistantConfigured] = useState<boolean | null>(null);
+  const [apiUnavailable, setApiUnavailable] = useState(false);
+  const conversationId = useRef<string | undefined>(undefined);
+  const sendingRef = useRef(false);
+
+  useEffect(() => {
+    let active = true;
+    fetchAssistantStatus()
+      .then((status) => {
+        if (active) {
+          setAssistantConfigured(status.configured);
+          setApiUnavailable(false);
+        }
+      })
+      .catch(() => {
+        if (active) setApiUnavailable(true);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   async function submitPrompt(rawText: string) {
     const trimmed = rawText.trim();
-    if (!trimmed || sending) return;
+    if (!trimmed || sendingRef.current) return;
 
     const userMsg: AssistantMessage = {
       id: `user-${Date.now()}`,
@@ -40,28 +62,37 @@ export function ChatInterface() {
     setErrorBanner(null);
     setLastPrompt(trimmed);
     setSending(true);
+    sendingRef.current = true;
 
     try {
-      const reply = await sendAssistantPrompt(nextHistory, trimmed);
+      const reply = await sendAssistantPrompt(messages, trimmed, conversationId.current);
+      conversationId.current = reply.conversationId;
       setMessages((prev) => [...prev, reply]);
       setLastPrompt(null);
     } catch (err) {
-      if (err instanceof ServiceUnavailableError) {
+      if (err instanceof ApiError) {
         setErrorBanner(err.message);
       } else {
         setErrorBanner("Could not reach the AI assistant right now. Please try again.");
       }
     } finally {
       setSending(false);
+      sendingRef.current = false;
     }
   }
 
   async function handleRetry() {
-    if (!lastPrompt || sending) return;
+    if (!lastPrompt || sendingRef.current) return;
     setErrorBanner(null);
     setSending(true);
+    sendingRef.current = true;
     try {
-      const reply = await sendAssistantPrompt(messages, lastPrompt);
+      const reply = await sendAssistantPrompt(
+        messages.slice(0, -1),
+        lastPrompt,
+        conversationId.current,
+      );
+      conversationId.current = reply.conversationId;
       setMessages((prev) => [...prev, reply]);
       setLastPrompt(null);
     } catch (err) {
@@ -72,6 +103,7 @@ export function ChatInterface() {
       );
     } finally {
       setSending(false);
+      sendingRef.current = false;
     }
   }
 
@@ -84,7 +116,15 @@ export function ChatInterface() {
             <span>letspeak AI companion</span>
           </div>
           <div className="ls-inline-flex">
-            <span className="ls-service-pill">Backend pending</span>
+            <span className="ls-service-pill" role="status">
+              {apiUnavailable
+                ? "API unavailable"
+                : assistantConfigured === null
+                  ? "Checking assistant"
+                  : assistantConfigured
+                    ? "Assistant configured"
+                    : "Assistant setup needed"}
+            </span>
             {messages.length > 0 ? (
               <button
                 type="button"
@@ -93,6 +133,7 @@ export function ChatInterface() {
                   setMessages([]);
                   setErrorBanner(null);
                   setLastPrompt(null);
+                  conversationId.current = undefined;
                 }}
               >
                 Clear
@@ -184,8 +225,10 @@ export function ChatInterface() {
           ))}
         </ul>
         <p className="ls-muted-note">
-          Responses require a live FastAPI AI integration. Until connected, prompts
-          show a clear service notice instead of simulated replies.
+          {assistantConfigured === false
+            ? "Live responses require an AI provider configured in FastAPI. "
+            : "Responses are sent securely through the FastAPI service. "}
+          Text chat does not evaluate pronunciation, accent, or spoken fluency.
         </p>
       </aside>
     </div>

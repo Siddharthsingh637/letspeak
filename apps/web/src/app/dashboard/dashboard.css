@@ -230,6 +230,15 @@
   color: var(--ls-muted);
 }
 
+.ls-api-status {
+  margin: 0 0 18px auto;
+  width: fit-content;
+  color: var(--ls-muted);
+  font-size: 11px;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+}
+
 .ls-skeleton {
   height: 16px;
   border-radius: 3px;

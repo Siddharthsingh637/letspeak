@@ -43,7 +43,9 @@ class UserProfilePatch(BaseModel):
     bio: str | None = Field(default=None, max_length=280)
     proficiency: Proficiency | None = None
     speaking_goals: list[str] | None = Field(default=None, max_length=len(SPEAKING_GOALS))
-    interests: list[str] | None = Field(default=None, min_length=1, max_length=len(TOPIC_CATEGORIES))
+    interests: list[str] | None = Field(
+        default=None, min_length=1, max_length=len(TOPIC_CATEGORIES)
+    )
     preferred_duration: Duration | None = None
     notify_session_reminders: bool | None = None
     notify_partner_messages: bool | None = None

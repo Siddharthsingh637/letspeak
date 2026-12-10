@@ -109,8 +109,8 @@ Camera permission failures are local (`useMediaPreview`): idle, requesting, read
 | UI feature | Component | User action | Data | Backend | Status |
 |---|---|---|---|---|---|
 | Suggested prompts | `SuggestedPrompts` | Fill the composer | Five static strings | None | Static |
-| Send message | `ChatInterface` | Submit text | History + prompt | Needs `POST /assistant/messages` and a provider | **Missing.** Throws `ServiceUnavailableError` |
-| Retry | chat | Retry last prompt | Same | Same | Missing |
+| Send message | `ChatInterface` | Submit text | Bounded history + prompt | Authenticated `POST /api/v1/assistant/chat`; OpenRouter-compatible provider configured by backend environment | **Implemented.** Real provider call verified with `openrouter/free`; history is client-supplied and not persisted |
+| Retry | chat | Retry last prompt | Same | Same | Implemented in the UI; retries the prior prompt |
 | Daily tip on overview | context panel | Read | Rotating static tips | None | Static. Not personalized |
 
 No streaming socket is justified until a provider exists. Request/response is enough for the first assistant version. Streaming can be added later.

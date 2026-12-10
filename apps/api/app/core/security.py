@@ -1,14 +1,13 @@
 """Shared authenticated user and cookie-session security helpers."""
 
 import hashlib
-import sqlite3
 from datetime import UTC, datetime
 
 from fastapi import HTTPException, Request, Response
 from pydantic import BaseModel
 
 from app.core.config import cookie_secure
-from app.db import connect
+from app.db import DatabaseRow, connect
 
 COOKIE_NAME = "letspeak_session"
 
@@ -23,7 +22,7 @@ def _token_hash(token: str) -> str:
     return hashlib.sha256(token.encode("utf-8")).hexdigest()
 
 
-def _user_out(row: sqlite3.Row) -> UserOut:
+def _user_out(row: DatabaseRow) -> UserOut:
     return UserOut(id=row["id"], full_name=row["full_name"], email=row["email"])
 
 
@@ -47,9 +46,7 @@ def get_user_from_token(token: str | None) -> UserOut | None:
         if expires_at.tzinfo is None:
             expires_at = expires_at.replace(tzinfo=UTC)
         if expires_at <= datetime.now(UTC):
-            conn.execute(
-                "DELETE FROM sessions WHERE token_hash = ?", (_token_hash(token),)
-            )
+            conn.execute("DELETE FROM sessions WHERE token_hash = ?", (_token_hash(token),))
             conn.commit()
             return None
         return _user_out(row)

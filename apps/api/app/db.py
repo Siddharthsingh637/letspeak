@@ -1,245 +1,162 @@
-"""Shared SQLite persistence layer for letspeak.
+"""Shared PostgreSQL session facade used by all synchronous API services."""
 
-Uses Python's stdlib sqlite3 with WAL mode, foreign keys enabled, and explicit
-transaction helpers for atomic operations such as room capacity enforcement
-and partner matching.
-"""
+from __future__ import annotations
 
-import os
-import sqlite3
-from collections.abc import Iterator
+import re
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
-from pathlib import Path
+from typing import Any, Self, cast
+
+from sqlalchemy import text
+from sqlalchemy.engine import CursorResult, Row
+from sqlalchemy.orm import Session
+
+from app.postgres import get_session_factory
+
+_INSERT_ID_TABLES = frozenset(
+    {
+        "users",
+        "sessions",
+        "user_blocks",
+        "practice_rooms",
+        "room_participants",
+        "matching_queue",
+        "speaking_matches",
+        "solo_sessions",
+        "speaking_sessions",
+        "direct_messages",
+    }
+)
+_INSERT_TABLE = re.compile(r"^\s*INSERT\s+INTO\s+([a-z_][a-z0-9_]*)", re.IGNORECASE)
+_POSITIONAL_BIND = re.compile(r"\?")
 
 
-def db_path() -> Path:
-    override = os.environ.get("LETSPEAK_DB_PATH")
-    if override:
-        return Path(override)
-    return Path(__file__).resolve().parent.parent / "data" / "letspeak.db"
+class DatabaseRow:
+    """Row access compatible with the string and integer indexing used by services."""
+
+    def __init__(self, row: Row[Any]):
+        self._row = row
+
+    def __getitem__(self, key: str | int) -> Any:
+        if isinstance(key, int):
+            return self._row[key]
+        return self._row._mapping[key]
 
 
-def connect(*, autocommit: bool = False) -> sqlite3.Connection:
-    path = db_path()
-    path.parent.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(
-        path,
-        timeout=15.0,
-        isolation_level=None if autocommit else "DEFERRED",
-    )
-    conn.row_factory = sqlite3.Row
-    conn.execute("PRAGMA foreign_keys = ON")
-    conn.execute("PRAGMA journal_mode = WAL")
-    return conn
+class DatabaseResult:
+    """Small result adapter while business queries move to SQLAlchemy sessions."""
+
+    def __init__(self, result: CursorResult[Any], inserted_id: int | None = None):
+        self._result = result
+        self.lastrowid = inserted_id
+
+    @property
+    def rowcount(self) -> int:
+        return self._result.rowcount
+
+    def fetchone(self) -> DatabaseRow | None:
+        row = self._result.fetchone()
+        return DatabaseRow(row) if row is not None else None
+
+    def fetchall(self) -> list[DatabaseRow]:
+        return [DatabaseRow(row) for row in self._result.fetchall()]
+
+
+class DatabaseSession:
+    """SQLAlchemy session wrapper for the existing parameterized SQL services."""
+
+    def __init__(self, session: Session):
+        self._session = session
+
+    def __enter__(self) -> Self:
+        return self
+
+    def __exit__(self, exc_type: object, _exc: object, _traceback: object) -> None:
+        try:
+            if exc_type is None:
+                self.commit()
+            else:
+                self.rollback()
+        finally:
+            self.close()
+
+    def execute(
+        self, statement: str, parameters: Sequence[Any] | Mapping[str, Any] = ()
+    ) -> DatabaseResult:
+        sql = statement.strip().rstrip(";")
+        params: dict[str, Any]
+        if isinstance(parameters, Mapping):
+            params = dict(parameters)
+        else:
+            values = tuple(parameters)
+            names = [f"p{index}" for index in range(len(values))]
+            sql = _POSITIONAL_BIND.sub(lambda _match: f":{names.pop(0)}", sql)
+            params = {f"p{index}": value for index, value in enumerate(values)}
+
+        ignored_insert = bool(re.match(r"^\s*INSERT\s+OR\s+IGNORE\s+INTO\b", sql, re.IGNORECASE))
+        if ignored_insert:
+            sql = re.sub(
+                r"^\s*INSERT\s+OR\s+IGNORE\s+INTO\b",
+                "INSERT INTO",
+                sql,
+                count=1,
+                flags=re.IGNORECASE,
+            )
+            if not re.search(r"\bON\s+CONFLICT\b", sql, re.IGNORECASE):
+                sql += " ON CONFLICT DO NOTHING"
+
+        match = _INSERT_TABLE.match(sql)
+        should_return_id = bool(
+            match
+            and match.group(1).lower() in _INSERT_ID_TABLES
+            and not re.search(r"\bRETURNING\b", sql, re.IGNORECASE)
+        )
+        if should_return_id:
+            sql += " RETURNING id"
+
+        result = self._session.execute(text(sql), params)
+        inserted_id = result.scalar_one_or_none() if should_return_id else None
+        return DatabaseResult(cast(CursorResult[Any], result), inserted_id)
+
+    def executemany(self, statement: str, parameters: Iterable[Sequence[Any]]) -> DatabaseResult:
+        sql = statement.strip().rstrip(";")
+        rows = [tuple(values) for values in parameters]
+        if not rows:
+            result = self._session.execute(text("SELECT 1 WHERE false"))
+            return DatabaseResult(cast(CursorResult[Any], result))
+        names = [f"p{index}" for index in range(len(rows[0]))] if rows else []
+        sql = _POSITIONAL_BIND.sub(lambda _match: f":{names.pop(0)}", sql)
+        bound_rows = [{f"p{index}": value for index, value in enumerate(values)} for values in rows]
+        result = self._session.execute(text(sql), bound_rows)
+        return DatabaseResult(cast(CursorResult[Any], result))
+
+    def commit(self) -> None:
+        self._session.commit()
+
+    def rollback(self) -> None:
+        self._session.rollback()
+
+    def close(self) -> None:
+        self._session.close()
+
+
+def connect() -> DatabaseSession:
+    """Return a session from the one PostgreSQL session factory."""
+    return DatabaseSession(get_session_factory()())
 
 
 @contextmanager
-def immediate_transaction() -> Iterator[sqlite3.Connection]:
-    """Acquire an immediate write lock for atomic capacity/matching checks."""
-    conn = connect(autocommit=True)
+def immediate_transaction() -> Iterator[DatabaseSession]:
+    """Serialize matching/room critical sections with a transaction advisory lock."""
+    session = connect()
     try:
-        conn.execute("BEGIN IMMEDIATE")
-        yield conn
-        conn.execute("COMMIT")
+        session.execute(
+            "SELECT pg_advisory_xact_lock(hashtext(?))", ("letspeak-write-transaction",)
+        )
+        yield session
+        session.commit()
     except BaseException:
-        try:
-            conn.execute("ROLLBACK")
-        except sqlite3.Error:
-            pass
+        session.rollback()
         raise
     finally:
-        conn.close()
-
-
-def init_db() -> None:
-    conn = connect()
-    try:
-        conn.execute(
-            """
-            CREATE TABLE IF NOT EXISTS users (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                full_name TEXT NOT NULL,
-                email TEXT NOT NULL UNIQUE,
-                password_hash TEXT NOT NULL,
-                created_at TEXT NOT NULL
-            )
-            """
-        )
-        conn.execute(
-            """
-            CREATE TABLE IF NOT EXISTS sessions (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-                token_hash TEXT NOT NULL UNIQUE,
-                created_at TEXT NOT NULL,
-                expires_at TEXT NOT NULL
-            )
-            """
-        )
-        conn.execute(
-            """
-            CREATE TABLE IF NOT EXISTS user_profiles (
-                user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
-                bio TEXT NOT NULL DEFAULT '' CHECK(length(bio) <= 280),
-                proficiency TEXT NOT NULL DEFAULT 'Intermediate (B1–B2)',
-                preferred_duration_minutes INTEGER NOT NULL DEFAULT 15
-                    CHECK(preferred_duration_minutes IN (10, 15, 20, 30)),
-                show_online INTEGER NOT NULL DEFAULT 1 CHECK(show_online IN (0, 1)),
-                share_proficiency INTEGER NOT NULL DEFAULT 1
-                    CHECK(share_proficiency IN (0, 1)),
-                notify_session_reminders INTEGER NOT NULL DEFAULT 1
-                    CHECK(notify_session_reminders IN (0, 1)),
-                notify_partner_messages INTEGER NOT NULL DEFAULT 1
-                    CHECK(notify_partner_messages IN (0, 1)),
-                notify_weekly_summary INTEGER NOT NULL DEFAULT 0
-                    CHECK(notify_weekly_summary IN (0, 1)),
-                updated_at TEXT NOT NULL
-            )
-            """
-        )
-        conn.execute(
-            """
-            CREATE TABLE IF NOT EXISTS user_interests (
-                user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-                category TEXT NOT NULL,
-                PRIMARY KEY (user_id, category)
-            )
-            """
-        )
-        conn.execute(
-            """
-            CREATE TABLE IF NOT EXISTS user_goals (
-                user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-                goal TEXT NOT NULL,
-                PRIMARY KEY (user_id, goal)
-            )
-            """
-        )
-        conn.execute(
-            """
-            CREATE TABLE IF NOT EXISTS user_blocks (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                blocker_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-                blocked_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-                created_at TEXT NOT NULL,
-                UNIQUE(blocker_id, blocked_id)
-            )
-            """
-        )
-        conn.execute(
-            """
-            CREATE TABLE IF NOT EXISTS practice_rooms (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                public_id TEXT NOT NULL UNIQUE,
-                invite_token TEXT NOT NULL UNIQUE,
-                name TEXT NOT NULL,
-                creator_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-                max_participants INTEGER NOT NULL DEFAULT 4 CHECK(max_participants = 4),
-                status TEXT NOT NULL CHECK(status IN ('lobby', 'active', 'ended')),
-                selected_topic_id TEXT,
-                selected_topic_label TEXT,
-                selected_topic_category TEXT,
-                selected_topic_prompt TEXT,
-                wheel_spinning_until TEXT,
-                created_at TEXT NOT NULL,
-                started_at TEXT,
-                ended_at TEXT,
-                expires_at TEXT NOT NULL
-            )
-            """
-        )
-        conn.execute(
-            """
-            CREATE TABLE IF NOT EXISTS room_participants (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                room_id INTEGER NOT NULL REFERENCES practice_rooms(id) ON DELETE CASCADE,
-                user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-                role TEXT NOT NULL CHECK(role IN ('creator', 'member')),
-                status TEXT NOT NULL CHECK(status IN ('lobby', 'in_meeting', 'left')),
-                joined_at TEXT NOT NULL,
-                left_at TEXT,
-                UNIQUE(room_id, user_id)
-            )
-            """
-        )
-        conn.execute(
-            """
-            CREATE TABLE IF NOT EXISTS matching_queue (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                ticket_id TEXT NOT NULL UNIQUE,
-                user_id INTEGER NOT NULL UNIQUE REFERENCES users(id) ON DELETE CASCADE,
-                interests_json TEXT NOT NULL,
-                proficiency TEXT NOT NULL,
-                duration_minutes INTEGER NOT NULL,
-                selected_topic_id TEXT NOT NULL,
-                selected_topic_label TEXT NOT NULL,
-                selected_topic_category TEXT NOT NULL,
-                selected_topic_prompt TEXT NOT NULL,
-                status TEXT NOT NULL CHECK(status IN ('searching', 'matched', 'cancelled', 'expired')),
-                match_id TEXT,
-                created_at TEXT NOT NULL,
-                expires_at TEXT NOT NULL,
-                updated_at TEXT NOT NULL
-            )
-            """
-        )
-        conn.execute(
-            """
-            CREATE TABLE IF NOT EXISTS speaking_matches (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                match_id TEXT NOT NULL UNIQUE,
-                user_a_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-                user_b_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-                topic_id TEXT NOT NULL,
-                topic_label TEXT NOT NULL,
-                topic_category TEXT NOT NULL,
-                topic_prompt TEXT NOT NULL,
-                duration_minutes INTEGER NOT NULL,
-                status TEXT NOT NULL CHECK(status IN ('active', 'ended')),
-                created_at TEXT NOT NULL,
-                ended_at TEXT
-            )
-            """
-        )
-        conn.execute(
-            """
-            CREATE TABLE IF NOT EXISTS solo_sessions (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-                topic_id TEXT NOT NULL,
-                topic_label TEXT NOT NULL,
-                topic_category TEXT NOT NULL,
-                topic_prompt TEXT NOT NULL,
-                duration_seconds INTEGER NOT NULL,
-                used_camera INTEGER NOT NULL DEFAULT 0,
-                used_mic INTEGER NOT NULL DEFAULT 0,
-                created_at TEXT NOT NULL
-            )
-            """
-        )
-        conn.execute(
-            """
-            CREATE TABLE IF NOT EXISTS speaking_sessions (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-                session_type TEXT NOT NULL CHECK(session_type IN ('solo', 'match', 'room')),
-                reference_id TEXT,
-                topic_label TEXT NOT NULL,
-                topic_category TEXT NOT NULL,
-                partner_summary TEXT NOT NULL,
-                duration_seconds INTEGER NOT NULL,
-                created_at TEXT NOT NULL
-            )
-            """
-        )
-        conn.execute(
-            "CREATE INDEX IF NOT EXISTS idx_room_participants_room ON room_participants(room_id, status)"
-        )
-        conn.execute(
-            "CREATE INDEX IF NOT EXISTS idx_matching_queue_status ON matching_queue(status, expires_at)"
-        )
-        conn.execute(
-            "CREATE INDEX IF NOT EXISTS idx_speaking_sessions_user ON speaking_sessions(user_id, created_at)"
-        )
-    finally:
-        conn.close()
+        session.close()

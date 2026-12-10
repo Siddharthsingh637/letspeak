@@ -1,9 +1,9 @@
 /**
  * Explicit backend capability registry for letspeak.
  *
- * Endpoints implemented in apps/api are marked true. Features without
- * backend support yet (AI chat, Solo AI audio/video feedback, partner DMs)
- * stay false so the UI displays honest unavailable states.
+ * Endpoints implemented in apps/api are marked true. Assistant provider
+ * availability is fetched separately because its runtime credentials are optional.
+ * Audio feedback and partner direct messages remain unavailable.
  */
 
 export const BACKEND_CAPABILITIES = {
@@ -14,7 +14,7 @@ export const BACKEND_CAPABILITIES = {
   matching: true,
   progress: true,
   aiFeedback: false,
-  assistant: false,
+  assistant: true,
   messages: false,
   profileUpdate: false,
 } as const;

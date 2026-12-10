@@ -1,13 +1,12 @@
-"""Business logic & atomic SQLite transactions for Practice Rooms."""
+"""Business logic and atomic PostgreSQL transactions for Practice Rooms."""
 
 import secrets
-import sqlite3
 from datetime import UTC, datetime, timedelta
 
 from fastapi import HTTPException
 
 from app.core.security import UserOut
-from app.db import connect, immediate_transaction
+from app.db import DatabaseRow, DatabaseSession, connect, immediate_transaction
 from app.schemas.room import (
     InvitePreviewOut,
     RoomDetailOut,
@@ -27,7 +26,7 @@ def _now() -> datetime:
     return datetime.now(UTC)
 
 
-def _check_room_alive(row: sqlite3.Row, now: datetime) -> None:
+def _check_room_alive(row: DatabaseRow, now: datetime) -> None:
     if row["status"] == "ended":
         raise HTTPException(status_code=410, detail="This practice room has ended.")
     if datetime.fromisoformat(row["expires_at"]) <= now:
@@ -35,7 +34,7 @@ def _check_room_alive(row: sqlite3.Row, now: datetime) -> None:
 
 
 def _build_room_detail(
-    conn: sqlite3.Connection, room_row: sqlite3.Row, viewer_id: int
+    conn: DatabaseSession, room_row: DatabaseRow, viewer_id: int
 ) -> RoomDetailOut:
     participants_rows = conn.execute(
         "SELECT rp.user_id, u.full_name, rp.role, rp.status, rp.joined_at"
@@ -61,9 +60,7 @@ def _build_room_detail(
             starter_tip="",
         )
 
-    wheel_topics = [
-        RoomTopicOut(**item) for item in get_wheel_topics(None, limit=8)
-    ]
+    wheel_topics = [RoomTopicOut(**item) for item in get_wheel_topics(None, limit=8)]
 
     return RoomDetailOut(
         public_id=room_row["public_id"],
@@ -124,9 +121,7 @@ def create_room(name: str, creator: UserOut) -> RoomDetailOut:
             " VALUES (?, ?, 'creator', 'lobby', ?)",
             (room_id, creator.id, created_at),
         )
-        room_row = conn.execute(
-            "SELECT * FROM practice_rooms WHERE id = ?", (room_id,)
-        ).fetchone()
+        room_row = conn.execute("SELECT * FROM practice_rooms WHERE id = ?", (room_id,)).fetchone()
         if room_row is None:
             raise HTTPException(status_code=500, detail="Could not load created room.")
         return _build_room_detail(conn, room_row, creator.id)
@@ -219,8 +214,7 @@ def join_room_by_invite(invite_token: str, user: UserOut) -> RoomDetailOut:
         _check_room_alive(room, now)
 
         existing = conn.execute(
-            "SELECT id, role, status FROM room_participants"
-            " WHERE room_id = ? AND user_id = ?",
+            "SELECT id, role, status FROM room_participants WHERE room_id = ? AND user_id = ?",
             (room["id"], user.id),
         ).fetchone()
 
@@ -258,11 +252,9 @@ def join_room_by_invite(invite_token: str, user: UserOut) -> RoomDetailOut:
 
 
 def _require_room_member(
-    conn: sqlite3.Connection, public_id: str, user_id: int
-) -> tuple[sqlite3.Row, sqlite3.Row]:
-    room = conn.execute(
-        "SELECT * FROM practice_rooms WHERE public_id = ?", (public_id,)
-    ).fetchone()
+    conn: DatabaseSession, public_id: str, user_id: int
+) -> tuple[DatabaseRow, DatabaseRow]:
+    room = conn.execute("SELECT * FROM practice_rooms WHERE public_id = ?", (public_id,)).fetchone()
     if room is None:
         raise HTTPException(status_code=404, detail="Practice room not found.")
     member = conn.execute(
@@ -336,15 +328,16 @@ def start_meeting(public_id: str, user: UserOut) -> RoomDetailOut:
                 "UPDATE practice_rooms SET status = 'active', started_at = ? WHERE id = ?",
                 (now.isoformat(), room["id"]),
             )
-            room = conn.execute(
+            updated_room = conn.execute(
                 "SELECT * FROM practice_rooms WHERE id = ?", (room["id"],)
             ).fetchone()
+            if updated_room is None:
+                raise RuntimeError("Room disappeared while starting the session.")
+            room = updated_room
         return _build_room_detail(conn, room, user.id)
 
 
-def spin_shared_wheel(
-    public_id: str, user: UserOut, categories: list[str] | None
-) -> SpinResultOut:
+def spin_shared_wheel(public_id: str, user: UserOut, categories: list[str] | None) -> SpinResultOut:
     now = _now()
     with immediate_transaction() as conn:
         room, member = _require_room_member(conn, public_id, user.id)
@@ -451,12 +444,8 @@ def end_room(public_id: str, user: UserOut) -> RoomDetailOut:
                 topic_label = room["selected_topic_label"] or room["name"]
                 topic_category = room["selected_topic_category"] or "Group Practice"
                 for p in participants:
-                    others = [
-                        o["full_name"] for o in participants if o["user_id"] != p["user_id"]
-                    ]
-                    partner_summary = (
-                        ", ".join(others) if others else "Practice room (solo)"
-                    )
+                    others = [o["full_name"] for o in participants if o["user_id"] != p["user_id"]]
+                    partner_summary = ", ".join(others) if others else "Practice room (solo)"
                     conn.execute(
                         "INSERT INTO speaking_sessions"
                         " (user_id, session_type, reference_id, topic_label, topic_category,"
@@ -475,5 +464,6 @@ def end_room(public_id: str, user: UserOut) -> RoomDetailOut:
             room = conn.execute(
                 "SELECT * FROM practice_rooms WHERE id = ?", (room["id"],)
             ).fetchone()
+            assert room is not None
 
         return _build_room_detail(conn, room, user.id)

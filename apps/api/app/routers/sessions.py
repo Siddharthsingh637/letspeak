@@ -134,9 +134,7 @@ async def get_progress(
     total_minutes = round(total_seconds / 60) if total_seconds > 0 else 0
     topics_explored = len({str(r["topic_label"]) for r in rows})
 
-    active_dates = {
-        datetime.fromisoformat(r["created_at"]).date() for r in rows
-    }
+    active_dates = {datetime.fromisoformat(r["created_at"]).date() for r in rows}
     today = datetime.now(UTC).date()
     streak = 0
     cursor_day = today if today in active_dates else today - timedelta(days=1)

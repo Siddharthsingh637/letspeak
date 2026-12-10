@@ -1,13 +1,15 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { ArrowRightIcon, MenuIcon } from "@/components/icons/AppIcons";
+import { fetchApiHealth } from "@/lib/api/health";
 import { DashboardProvider, useDashboard } from "@/lib/hooks/useDashboardContext";
 import { DashboardSidebar } from "./DashboardSidebar";
 import { HelpSupportDialog } from "./HelpSupportDialog";
 
 function DashboardShellFrame({ children }: { children: ReactNode }) {
+  const [apiStatus, setApiStatus] = useState<"checking" | "online" | "offline">("checking");
   const {
     user,
     loading,
@@ -27,6 +29,20 @@ function DashboardShellFrame({ children }: { children: ReactNode }) {
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [mobileNavOpen, setMobileNavOpen]);
+
+  useEffect(() => {
+    let active = true;
+    fetchApiHealth()
+      .then(() => {
+        if (active) setApiStatus("online");
+      })
+      .catch(() => {
+        if (active) setApiStatus("offline");
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const themeAttr = preferences.theme;
   const motionAttr = preferences.reducedMotion ? "true" : "false";
@@ -103,7 +119,12 @@ function DashboardShellFrame({ children }: { children: ReactNode }) {
       <DashboardSidebar />
 
       <main className="ls-main">
-        <div className="ls-main-inner">{children}</div>
+        <div className="ls-main-inner">
+          <p className="ls-api-status" role="status" aria-live="polite">
+            API {apiStatus === "online" ? "connected" : apiStatus === "offline" ? "unavailable" : "checking"}
+          </p>
+          {children}
+        </div>
       </main>
 
       <HelpSupportDialog />

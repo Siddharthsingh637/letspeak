@@ -1,6 +1,6 @@
 # Backend architecture
 
-Date: 2026-12-08. Planning only. Do not treat this as permission to create files.
+Updated: 2026-12-10. Current architecture decisions include the PostgreSQL-only cutover.
 
 ## Decision
 
@@ -16,7 +16,7 @@ The API is already a working feature split, not an empty shell. Auth, topics, so
 
 The next structure should **move those modules into clearer packages when a feature is touched**, not replace them with empty `router.py` / `repository.py` trees. A repository class is useful only when the same SQL is shared by more than one service. Today each service owns its SQL. Adding a repository layer first would duplicate the queries.
 
-SQLite stays the database until a second app process or hosted deploy needs PostgreSQL. Redis is not required while one uvicorn process owns the sockets. LiveKit (or another hosted WebRTC service) is the upgrade path when STUN-only mesh fails real users. Do not build an SFU.
+PostgreSQL is the source of truth in local and deployed environments. Prisma Postgres pooled TCP is for runtime traffic; the direct URL is for Alembic and administrative work. SQLite is read only in the one-time legacy importer and is not an application or test backend. Redis is not required while one uvicorn process owns the sockets. LiveKit (or another hosted WebRTC service) is the upgrade path when STUN-only mesh fails real users. Do not build an SFU.
 
 ## Target layout
 
@@ -29,7 +29,7 @@ apps/api/
 │   ├── core/
 │   │   ├── config.py          # CORS, cookie, db path, room cap, queue timeout
 │   │   ├── security.py        # password hash, session token, get_current_user
-│   │   └── exceptions.py      # map domain errors to HTTP, no raw sqlite text
+│   │   └── exceptions.py      # map domain errors to HTTP, no raw database diagnostics
 │   ├── db/
 │   │   ├── session.py         # connect(), immediate_transaction()
 │   │   └── schema.py          # init_db(); later, ordered SQL migrations
@@ -76,7 +76,7 @@ apps/api/
 
 ## Database
 
-Keep SQLite for the first production-shaped release on one machine. Add a migration runner before the first **alter** of an existing table. New tables may still ship through `CREATE TABLE IF NOT EXISTS` if that runner does not exist yet. Do not hand-edit `apps/api/data/letspeak.db`.
+Use SQLAlchemy 2.0 models and Alembic revisions for every PostgreSQL schema change. The initial revision refuses to collide with existing application tables, and its downgrade refuses to drop populated tables. The legacy SQLite importer verifies source foreign keys, preserves row IDs and selection order, checks table counts in one PostgreSQL transaction, and keeps a private source archive.
 
 ### Already stored
 
@@ -189,7 +189,7 @@ Three different pipes:
 
 | Pipe | Job | Source of truth |
 |---|---|---|
-| HTTP + SQLite | Create match, store topic, capacity, membership, history | Database |
+| HTTP + PostgreSQL | Create match, store topic, capacity, membership, history | Database |
 | App WebSocket | Tell connected browsers what the database already decided, and relay SDP | Ephemeral. Reconnect must `GET` the room or match |
 | WebRTC media | Audio and video bytes between browsers | Not the API |
 
@@ -219,9 +219,9 @@ Three different pipes:
 
 ### Scale path
 
-Stay on one process and SQLite while developing. When more than one API process is required:
+Stay on one API process until realtime fan-out is moved out of process. PostgreSQL remains the source of truth in every environment. When more than one API process is required:
 
-- Move presence and `match_found` fan-out to Redis pub/sub (or the host’s equivalent). SQLite or Postgres still decides the match.
+- Move presence and `match_found` fan-out to Redis pub/sub (or the host’s equivalent). PostgreSQL still decides the match.
 - Move media to LiveKit (or Daily, or Agora). The API creates the provider room only after it has authorized the user, and it returns a short-lived token. Provider webhooks can mark disconnects. They must not be the only capacity check.
 
 TURN credentials are the smaller fix if calls fail on home and mobile networks before a media vendor is chosen.

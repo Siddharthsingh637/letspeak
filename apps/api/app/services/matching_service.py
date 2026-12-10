@@ -2,13 +2,12 @@
 
 import json
 import secrets
-import sqlite3
 from datetime import UTC, datetime, timedelta
 
 from fastapi import HTTPException
 
 from app.core.security import UserOut
-from app.db import connect, immediate_transaction
+from app.db import DatabaseRow, DatabaseSession, connect, immediate_transaction
 from app.schemas.matching import ActiveMatchOut, MatchingStateOut, MatchPartnerOut
 from app.schemas.room import RoomTopicOut
 from app.services.topic_service import (
@@ -25,7 +24,7 @@ def _now() -> datetime:
     return datetime.now(UTC)
 
 
-def _expire_stale_tickets(conn: sqlite3.Connection, now: datetime) -> None:
+def _expire_stale_tickets(conn: DatabaseSession, now: datetime) -> None:
     now_iso = now.isoformat()
     conn.execute(
         "UPDATE matching_queue SET status = 'expired', updated_at = ?"
@@ -34,7 +33,7 @@ def _expire_stale_tickets(conn: sqlite3.Connection, now: datetime) -> None:
     )
 
 
-def _is_blocked(conn: sqlite3.Connection, user_a: int, user_b: int) -> bool:
+def _is_blocked(conn: DatabaseSession, user_a: int, user_b: int) -> bool:
     row = conn.execute(
         "SELECT 1 FROM user_blocks"
         " WHERE (blocker_id = ? AND blocked_id = ?)"
@@ -45,12 +44,10 @@ def _is_blocked(conn: sqlite3.Connection, user_a: int, user_b: int) -> bool:
 
 
 def build_active_match(
-    conn: sqlite3.Connection, match_row: sqlite3.Row, viewer_id: int
+    conn: DatabaseSession, match_row: DatabaseRow, viewer_id: int
 ) -> ActiveMatchOut:
     partner_id = (
-        match_row["user_b_id"]
-        if match_row["user_a_id"] == viewer_id
-        else match_row["user_a_id"]
+        match_row["user_b_id"] if match_row["user_a_id"] == viewer_id else match_row["user_a_id"]
     )
     partner_row = conn.execute(
         "SELECT id, full_name FROM users WHERE id = ?", (partner_id,)
@@ -97,13 +94,13 @@ def build_active_match(
 
 
 def _pick_compatible_candidate(
-    conn: sqlite3.Connection,
+    conn: DatabaseSession,
     user_id: int,
     my_interests: list[str],
     my_topic: TopicItem,
     my_proficiency: str,
     my_duration: int,
-) -> tuple[sqlite3.Row, TopicItem] | None:
+) -> tuple[DatabaseRow, TopicItem] | None:
     rows = conn.execute(
         "SELECT * FROM matching_queue"
         " WHERE status = 'searching' AND user_id != ?"
@@ -112,7 +109,7 @@ def _pick_compatible_candidate(
     ).fetchall()
 
     best_score = -1
-    best_row: sqlite3.Row | None = None
+    best_row: DatabaseRow | None = None
     best_topic: TopicItem | None = None
     my_set = set(my_interests)
 
@@ -400,14 +397,14 @@ def end_match(match_id: str, user: UserOut) -> ActiveMatchOut:
 
         if row["status"] == "active":
             conn.execute(
-                "UPDATE speaking_matches SET status = 'ended', ended_at = ?"
-                " WHERE id = ?",
+                "UPDATE speaking_matches SET status = 'ended', ended_at = ? WHERE id = ?",
                 (now.isoformat(), row["id"]),
             )
             _record_match_history(conn, row, now)
             row = conn.execute(
                 "SELECT * FROM speaking_matches WHERE id = ?", (row["id"],)
             ).fetchone()
+            assert row is not None
 
         return build_active_match(conn, row, user.id)
 
@@ -417,9 +414,7 @@ def block_user(blocker: UserOut, blocked_user_id: int) -> list[str]:
         raise HTTPException(status_code=400, detail="You cannot block yourself.")
     now = _now().isoformat()
     with immediate_transaction() as conn:
-        target = conn.execute(
-            "SELECT id FROM users WHERE id = ?", (blocked_user_id,)
-        ).fetchone()
+        target = conn.execute("SELECT id FROM users WHERE id = ?", (blocked_user_id,)).fetchone()
         if target is None:
             raise HTTPException(status_code=404, detail="User not found.")
         conn.execute(
@@ -443,9 +438,7 @@ def block_user(blocker: UserOut, blocked_user_id: int) -> list[str]:
     return ended_match_ids
 
 
-def _record_match_history(
-    conn: sqlite3.Connection, match: sqlite3.Row, ended_at: datetime
-) -> None:
+def _record_match_history(conn: DatabaseSession, match: DatabaseRow, ended_at: datetime) -> None:
     elapsed = max(
         int((ended_at - datetime.fromisoformat(match["created_at"])).total_seconds()),
         60,
