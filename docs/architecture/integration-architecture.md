@@ -4,7 +4,7 @@ Status (2026-12-10): PostgreSQL-only cutover is IN PROGRESS. Prisma MCP verified
 
 ## Frontend to backend
 
-The Next.js App Router application calls FastAPI through `apps/web/src/lib/api/client.ts`. `NEXT_PUBLIC_API_URL` is the browser-visible API base URL; its development default is `http://localhost:8000`. The older `NEXT_PUBLIC_API_BASE_URL` remains a fallback for existing local setups. Requests include cookies because current authentication uses HTTP-only opaque session cookies. The client parses FastAPI errors, supports standard fetch methods, and applies request timeouts. WebSocket URLs derive from the same base URL.
+The Next.js App Router application calls FastAPI through [`apps/web/src/lib/api/client.ts`](../../apps/web/src/lib/api/client.ts), which targets the same-origin Next.js proxy [`/api/proxy/*`](../../apps/web/src/app/api/proxy/[...path]/route.ts). On the server, the proxy reads `SERVER_API_KEY` (development default `http://localhost:8000`) and forwards HTTP requests and `letspeak_session` cookies to FastAPI without exposing the backend URL or credentials to the browser. Direct browser WebSocket connections (`/ws/matching`, `/ws/matches/*`, `/ws/rooms/*`) derive from `NEXT_PUBLIC_WS_URL` (development default `ws://localhost:8000`). The client parses FastAPI errors, supports standard fetch methods, and applies request timeouts.
 
 Existing application API paths remain at their root locations for compatibility. New foundation endpoints use `/api/v1`: `GET /api/v1/health`, `GET /api/v1/assistant/status`, and authenticated `POST /api/v1/assistant/chat`. Legacy `GET /health` remains. The dashboard displays the result of the versioned health request and reports connection failures.
 

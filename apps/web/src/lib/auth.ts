@@ -1,7 +1,6 @@
 /** Cookie-session auth client. Tokens remain in the browser's httpOnly cookie. */
 
 import { ApiError, apiRequest } from "@/lib/api/client";
-export { API_BASE_URL } from "@/lib/api/config";
 
 export type AuthUser = {
   id: number;

@@ -28,11 +28,11 @@ cp -n apps/web/.env.example apps/web/.env.local
 cp -n apps/api/.env.example apps/api/.env
 ```
 
-Set `NEXT_PUBLIC_API_URL=http://localhost:8000` in `apps/web/.env.local` for local development. It is intentionally public and must never contain credentials.
+Set `SERVER_API_KEY=http://localhost:8000` (server-only FastAPI base URL for Next.js `/api/proxy/*` route handlers) and `NEXT_PUBLIC_WS_URL=ws://localhost:8000` (for browser WebSocket connections) in `apps/web/.env.local` for local development. Never prefix `SERVER_API_KEY` with `NEXT_PUBLIC_`, and never place credentials in `NEXT_PUBLIC_` variables.
 
 FastAPI requires PostgreSQL in both local and deployed environments; it does not create or fall back to a local database file. Set `LETSPEAK_DATABASE_URL` to the pooled Prisma Postgres TCP URL for API traffic, and `LETSPEAK_DIRECT_DATABASE_URL` to the direct URL for Alembic and administrative work. Both URLs must point to the verified `letspeak` database. For production, set `APP_ENV=production`, `DEBUG=false`, `LETSPEAK_COOKIE_SECURE=1`, and explicit `LETSPEAK_CORS_ORIGINS`. Wildcard origins are rejected.
 
-Prisma's [current connection guidance](https://www.prisma.io/docs/postgres/database/connecting-to-your-database) uses `pooled.db.prisma.io` for application traffic and `db.prisma.io` for migrations and admin tools. Both URLs share credentials and require `sslmode=require`; SQLAlchemy normalizes the PostgreSQL scheme to psycopg. Never paste credentials in source, terminal transcripts, frontend variables, or documentation. The API loads `apps/api/.env` through its dev script. Next.js loads `apps/web/.env.local`; it receives only the public API base URL.
+Prisma's [current connection guidance](https://www.prisma.io/docs/postgres/database/connecting-to-your-database) uses `pooled.db.prisma.io` for application traffic and `db.prisma.io` for migrations and admin tools. Both URLs share credentials and require `sslmode=require`; SQLAlchemy normalizes the PostgreSQL scheme to psycopg. Never paste credentials in source, terminal transcripts, frontend variables, or documentation. The API loads `apps/api/.env` through its dev script. Next.js loads `apps/web/.env.local`; `SERVER_API_KEY` stays server-only inside Next.js Route Handlers, while `NEXT_PUBLIC_WS_URL` is public for browser WebSockets.
 
 The one-time `app.migrate_legacy_sqlite` utility creates a private archive beside the legacy local SQLite file, validates and imports from that immutable snapshot in foreign-key order, and verifies row counts in the same PostgreSQL transaction. It preserves both the original SQLite file and the private snapshot after import. The snapshot is created with owner-only permissions (`0600`); restore by stopping the API and copying the snapshot back over the source path. The importer refuses to merge into populated PostgreSQL application tables. Apply the Alembic revision first and confirm the exact database before invoking the importer.
 
@@ -86,7 +86,7 @@ The API end-to-end suite binds a temporary localhost port. If the sandbox blocks
 
 ## Troubleshooting
 
-- API connection unavailable: ensure the API dev process is running and `NEXT_PUBLIC_API_URL` points to its origin.
+- API connection unavailable: ensure the API dev process is running and `SERVER_API_KEY` points to its origin.
 - CORS blocked: include the exact scheme/host/port in `LETSPEAK_CORS_ORIGINS`; do not use `*` with cookie credentials.
 - Database cannot connect: verify the selected Prisma workspace first, then check the URL host, port 5432, URL escaping, and `sslmode=require`. Use a direct URL for migrations. Do not print the URL while debugging.
 - Assistant unavailable: `/api/v1/assistant/status` reports whether required variables are present. Confirm backend environment and provider-compatible base URL; secrets are not returned.

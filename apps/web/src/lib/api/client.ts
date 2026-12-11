@@ -1,5 +1,6 @@
-import { API_BASE_URL } from "./config";
 export { WS_BASE_URL } from "./config";
+
+const API_PROXY_PREFIX = "/api/proxy";
 
 export class ApiError extends Error {
   readonly status: number;
@@ -20,8 +21,9 @@ export async function apiRequest<T>(
 ): Promise<T> {
   const timeoutController = new AbortController();
   const timeout = setTimeout(() => timeoutController.abort(), timeoutMs);
+  const normalizedPath = path.startsWith("/") ? path : `/${path}`;
   try {
-    const response = await fetch(`${API_BASE_URL}${path}`, {
+    const response = await fetch(`${API_PROXY_PREFIX}${normalizedPath}`, {
       ...init,
       signal: init.signal
         ? AbortSignal.any([init.signal, timeoutController.signal])
@@ -70,7 +72,7 @@ export async function apiRequest<T>(
       0,
       error instanceof Error && error.name === "AbortError"
         ? "The request was cancelled. Please try again."
-        : "Cannot reach the letspeak server right now. Make sure apps/api is running on port 8000.",
+        : "Cannot reach the letspeak server right now. Please try again.",
     );
   } finally {
     clearTimeout(timeout);
