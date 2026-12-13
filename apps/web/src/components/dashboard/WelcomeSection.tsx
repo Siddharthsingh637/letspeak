@@ -28,11 +28,11 @@ export function WelcomeSection() {
         <h1>
           {firstName ? (
             <>
-              Hey {firstName}, <span className="serif-i">ready to speak today?</span>
+              Hey {firstName}, <span className="accent-word">ready to speak today?</span>
             </>
           ) : (
             <>
-              Hey, <span className="serif-i">ready to speak today?</span>
+              Hey, <span className="accent-word">ready to speak today?</span>
             </>
           )}
         </h1>

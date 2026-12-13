@@ -20,7 +20,7 @@ export function FinalCta() {
             Speak more. Think faster. Become fluent.
           </p>
           <h2 id="final-heading">
-            Your English deserves to be <span className="serif-i">heard.</span>
+            Your English deserves to be <span className="accent-word">heard.</span>
           </h2>
           <p>One conversation at a time. Start speaking today.</p>
           <Link href="/signup" className="btn btn-primary">

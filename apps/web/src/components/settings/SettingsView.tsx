@@ -112,7 +112,7 @@ export function SettingsView() {
         <div>
           <p className="ls-eyebrow">Settings</p>
           <h1>
-            Shape your <span className="serif-i">experience.</span>
+            Shape your <span className="accent-word">experience.</span>
           </h1>
           <p className="ls-page-sub">
             Manage your profile, learning focus, privacy, and visual workspace.

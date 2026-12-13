@@ -33,7 +33,7 @@ export function ProgressView() {
         <div>
           <p className="ls-eyebrow">My progress</p>
           <h1>
-            Your English <span className="serif-i">journey.</span>
+            Your English <span className="accent-word">journey.</span>
           </h1>
           <p className="ls-page-sub">
             Speaking consistency, topics explored, vocabulary collected, and

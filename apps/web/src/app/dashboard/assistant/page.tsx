@@ -12,7 +12,7 @@ export default function AssistantPage() {
         <div>
           <p className="ls-eyebrow">AI companion</p>
           <h1>
-            Your English <span className="serif-i">companion.</span>
+            Your English <span className="accent-word">companion.</span>
           </h1>
           <p className="ls-page-sub">
             Prepare for live speaking sessions, check natural phrasing, and build

@@ -23,11 +23,23 @@ function DashboardShellFrame({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     if (!mobileNavOpen) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    const mq = window.matchMedia("(min-width: 1024px)");
+    const onBreakpoint = () => {
+      if (mq.matches) setMobileNavOpen(false);
+    };
+    if (mq.matches) setMobileNavOpen(false);
     function onKeyDown(e: KeyboardEvent) {
       if (e.key === "Escape") setMobileNavOpen(false);
     }
     window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
+    mq.addEventListener("change", onBreakpoint);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener("keydown", onKeyDown);
+      mq.removeEventListener("change", onBreakpoint);
+    };
   }, [mobileNavOpen, setMobileNavOpen]);
 
   useEffect(() => {
@@ -116,15 +128,10 @@ function DashboardShellFrame({ children }: { children: ReactNode }) {
         </Link>
       </header>
 
-      <DashboardSidebar />
+      <DashboardSidebar apiStatus={apiStatus} />
 
       <main className="ls-main">
-        <div className="ls-main-inner">
-          <p className="ls-api-status" role="status" aria-live="polite">
-            API {apiStatus === "online" ? "connected" : apiStatus === "offline" ? "unavailable" : "checking"}
-          </p>
-          {children}
-        </div>
+        <div className="ls-main-inner">{children}</div>
       </main>
 
       <HelpSupportDialog />

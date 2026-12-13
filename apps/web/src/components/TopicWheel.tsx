@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { TopicReel, type TopicReelItem } from "@/components/TopicReel";
 
 type Topic = { label: string; prompt: string };
 
@@ -88,28 +89,26 @@ const WHEEL_DATA: Record<string, Topic[]> = {
 };
 
 const INTERESTS = Object.keys(WHEEL_DATA);
-const SLICE = 360 / 8;
-const FILLS = ["#171d17", "#252e25", "#171d17", "#e0231c"];
-
-function polar(cx: number, cy: number, r: number, deg: number) {
-  const rad = ((deg - 90) * Math.PI) / 180;
-  return { x: cx + r * Math.cos(rad), y: cy + r * Math.sin(rad) };
-}
-
-function slicePath(cx: number, cy: number, r: number, start: number, end: number) {
-  const s = polar(cx, cy, r, start);
-  const e = polar(cx, cy, r, end);
-  return `M ${cx} ${cy} L ${s.x.toFixed(2)} ${s.y.toFixed(2)} A ${r} ${r} 0 0 1 ${e.x.toFixed(2)} ${e.y.toFixed(2)} Z`;
-}
 
 export function TopicWheel() {
   const [interest, setInterest] = useState(INTERESTS[0]);
   const topics = WHEEL_DATA[interest];
-  const [rotation, setRotation] = useState(0);
-  const [animate, setAnimate] = useState(true);
   const [spinning, setSpinning] = useState(false);
+  const [spinNonce, setSpinNonce] = useState(0);
+  const [targetTopic, setTargetTopic] = useState<TopicReelItem | null>(null);
   const [result, setResult] = useState<Topic | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const reelItems = useMemo<TopicReelItem[]>(
+    () =>
+      topics.map((t, i) => ({
+        id: `${interest}-${i}`,
+        label: t.label,
+        category: interest,
+        prompt: t.prompt,
+      })),
+    [interest, topics],
+  );
 
   useEffect(() => {
     return () => {
@@ -120,107 +119,60 @@ export function TopicWheel() {
   function spin() {
     if (spinning) return;
     const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    const duration = reduced ? 500 : 3400;
+    const duration = reduced ? 300 : 2500;
     const index = Math.floor(Math.random() * topics.length);
-    const desired = (360 - (index * SLICE + SLICE / 2)) % 360;
-    const current = ((rotation % 360) + 360) % 360;
-    const delta = 360 * 5 + ((desired - current + 360) % 360);
+    const chosen = topics[index];
 
-    setAnimate(true);
+    setTargetTopic(reelItems[index]);
+    setSpinNonce((n) => n + 1);
     setSpinning(true);
     setResult(null);
-    setRotation((value) => value + delta);
 
+    if (timer.current) clearTimeout(timer.current);
     timer.current = setTimeout(() => {
       setSpinning(false);
-      setResult(topics[index]);
+      setResult(chosen);
     }, duration + 60);
   }
 
   function chooseInterest(next: string) {
     if (spinning || next === interest) return;
     setInterest(next);
+    setTargetTopic(null);
     setResult(null);
-    setAnimate(false);
-    setRotation(0);
-    requestAnimationFrame(() => requestAnimationFrame(() => setAnimate(true)));
   }
 
   return (
     <div className="wheel-wrap">
       <div className="wheel-stage">
-        <div className="wheel-box">
-          <div className="wheel-pointer" aria-hidden="true" />
-          <svg
-            className="wheel-svg"
-            viewBox="0 0 400 400"
-            role="img"
-            aria-label={`Topic wheel for ${interest}, currently pointing at ${
-              result ? result.label : "no topic selected yet"
-            }`}
-          >
-            <g
-              style={{
-                transform: `rotate(${rotation}deg)`,
-                transformOrigin: "200px 200px",
-                transition: animate
-                  ? "transform 3400ms cubic-bezier(0.12, 0.8, 0.14, 1)"
-                  : "none",
-              }}
-            >
-              {topics.map((topic, i) => {
-                const mid = i * SLICE + SLICE / 2;
-                const labelPos = polar(200, 200, 122, mid);
-                return (
-                  <g key={`${interest}-${topic.label}`}>
-                    <path
-                      d={slicePath(200, 200, 196, i * SLICE, (i + 1) * SLICE)}
-                      fill={FILLS[i % FILLS.length]}
-                      stroke="#ece7dc"
-                      strokeWidth="1.5"
-                    />
-                    <text
-                      x={labelPos.x}
-                      y={labelPos.y}
-                      textAnchor="middle"
-                      dominantBaseline="middle"
-                      fill="#dfe7e0"
-                      fontSize="9.5"
-                      letterSpacing="0.04em"
-                      style={{ textTransform: "uppercase", fontWeight: 500, paintOrder: "stroke" }}
-                      stroke="rgba(0,0,0,0.35)"
-                      strokeWidth="1.2"
-                    >
-                      {topic.label}
-                    </text>
-                  </g>
-                );
-              })}
-              <circle cx="200" cy="200" r="196" fill="none" stroke="#141a15" strokeWidth="2" />
-            </g>
-          </svg>
-          <div className="wheel-hub" aria-hidden="true">
-            let&rsquo;s talk
-          </div>
-        </div>
+        <TopicReel
+          items={reelItems}
+          selectedTopic={targetTopic}
+          spinning={spinning}
+          spinNonce={spinNonce}
+          durationMs={2500}
+          statusLabel={spinning ? "Spinning" : result ? "Locked" : "Preview"}
+          placeholderCategory={interest}
+          placeholderTitle={topics[0]?.label ?? "Select interest"}
+        />
         <button
           type="button"
           className="btn btn-primary wheel-spin-btn"
           onClick={spin}
           disabled={spinning}
         >
-          {spinning ? "Spinning…" : result ? "Spin again" : "Spin the wheel"}
+          {spinning ? "Selecting…" : result ? "Spin again" : "Spin the selector"}
         </button>
       </div>
 
       <div className="wheel-side">
         <h3>
-          Your interests choose the <em className="serif-i">starting point.</em>
+          Your interests choose the <span className="accent-word">starting point.</span>
         </h3>
         <p>
-          Pick what you actually care about. The wheel narrows it to one topic —
-          then you and your speaking partner take the conversation wherever it
-          wants to go.
+          Pick what you actually care about. The mechanical selector narrows it to
+          one topic — then you and your speaking partner take the conversation
+          wherever it wants to go.
         </p>
         <div className="interest-chips" role="group" aria-label="Choose an interest">
           {INTERESTS.map((name) => (
@@ -240,9 +192,7 @@ export function TopicWheel() {
           {result ? (
             <>
               <p className="result-label">Your topic — {interest}</p>
-              <p className="result-topic">
-                <em>{result.label}</em>
-              </p>
+              <p className="result-topic">{result.label}</p>
               <p className="result-prompt">{result.prompt}</p>
             </>
           ) : (
@@ -250,8 +200,8 @@ export function TopicWheel() {
               <p className="result-label">Your topic</p>
               <p className="result-idle">
                 {spinning
-                  ? "The wheel is turning…"
-                  : "Press “Spin the wheel” and a topic from your interests will land under the pointer."}
+                  ? "Aligning category and prompt reels…"
+                  : "Press “Spin the selector” to lock in a topic from your chosen interest."}
               </p>
             </>
           )}

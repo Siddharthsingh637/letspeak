@@ -18,6 +18,7 @@ export function RoomsDashboard() {
   const router = useRouter();
   const [rooms, setRooms] = useState<RoomSummary[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [createOpen, setCreateOpen] = useState(false);
   const [inviteInput, setInviteInput] = useState("");
   const [inviteError, setInviteError] = useState<string | null>(null);
@@ -27,7 +28,15 @@ export function RoomsDashboard() {
     let cancelled = false;
     listPracticeRooms()
       .then((list) => {
-        if (!cancelled) setRooms(list);
+        if (!cancelled) {
+          setRooms(list);
+          setLoadError(null);
+        }
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          setLoadError(err instanceof Error ? err.message : "Could not load rooms right now.");
+        }
       })
       .finally(() => {
         if (!cancelled) setLoading(false);
@@ -65,11 +74,11 @@ export function RoomsDashboard() {
         <div>
           <p className="ls-eyebrow">Practice rooms</p>
           <h1>
-            Speak with <span className="serif-i">friends.</span>
+            Speak with <span className="accent-word">friends.</span>
           </h1>
           <p className="ls-page-sub">
             Create a private video room for up to four speakers and spin a shared
-            topic wheel together.
+            topic selector together.
           </p>
         </div>
 
@@ -97,6 +106,10 @@ export function RoomsDashboard() {
               <div className="ls-skeleton" style={{ width: "60%" }} />
               <div className="ls-skeleton" style={{ width: "40%" }} />
             </div>
+          ) : loadError ? (
+            <p className="ls-inline-alert" role="alert">
+              {loadError}
+            </p>
           ) : rooms.length === 0 ? (
             <div className="ls-empty-box">
               <h3>No practice rooms yet</h3>

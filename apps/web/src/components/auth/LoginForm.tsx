@@ -78,7 +78,7 @@ export function LoginForm() {
     <>
       <p className="eyebrow">Welcome back</p>
       <h1>
-        Pick up the <span className="serif-i">conversation.</span>
+        Pick up the <span className="accent-word">conversation.</span>
       </h1>
       <p className="auth-intro">
         Log in to spin your next topic, meet your speaking partner and see how

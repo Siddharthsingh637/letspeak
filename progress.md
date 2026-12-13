@@ -449,3 +449,96 @@ Task: Follow user direction to verify the configured Prisma URLs through SQLAlch
 Status: BLOCKED before destination inspection or writes. Direct URL connected using psycopg over client TLS; observed PostgreSQL 17.2, `current_database=postgres`, role `prisma_migration`, schema `public`, database OID 5. This does not independently map the database to the Prisma `letspeak` project resource. The pooled URL returned the same database/user/schema once on a basic identity query, but repeated fuller identity queries failed with Prisma upstream-connectivity errors, so stable direct/pooled database fingerprint was not established. Stopped as instructed before catalog inspection, Alembic, or import. No remote SQL writes or schema changes occurred.
 Security: Connection strings and secrets were not printed. Local URL presence/host roles/SSL settings and direct-vs-pooled credential pairing were checked without values. `pg_stat_ssl` reported false on the direct backend, while the PostgreSQL client reported TLS active; this is consistent with TLS terminating at a managed proxy, but pooled TLS verification remains incomplete because that endpoint was unstable.
 Next: Resolve the pooled endpoint upstream-connectivity issue and re-run read-only identity comparison. Proceed only when direct and pooled fingerprints reliably match the intended project/database; otherwise keep the remote database untouched.
+
+
+2026-12-13
+Task: Focused Feature Functionality Audit (Practice Rooms, Solo Practice, Speak & Match) — Read-Only
+Status: COMPLETED (audit report created; waiting for user approval before any code fixes)
+Audit scope: Read-only end-to-end code and runtime inspection of Practice Rooms, Solo Practice, and Speak & Match across frontend, backend, database schema, and WebRTC/WebSocket signaling.
+Features inspected:
+- Practice Rooms
+- Solo Practice
+- Speak & Match
+Files inspected:
+- Root/Docs: AGENTS.md, progress.md, .env.example, .gitignore, docs/architecture/codebase-audit.md, docs/architecture/ui-to-backend-map.md, graphify-out/GRAPH_REPORT.md
+- Backend: apps/api/app/main.py, apps/api/app/core/config.py, apps/api/app/core/security.py, apps/api/app/db.py, apps/api/app/postgres.py, apps/api/app/models.py, apps/api/app/auth.py, apps/api/app/run.py, apps/api/app/migrate_legacy_sqlite.py, apps/api/alembic/versions/8f7c2f5a9e31_initial_postgres_schema.py, apps/api/app/routers/{rooms,matching,sessions,topics}.py, apps/api/app/services/{room_service,matching_service,topic_service}.py, apps/api/app/schemas/{room,matching}.py, apps/api/app/websocket/room_events.py, apps/api/app/modules/users/{router,service}.py, apps/api/tests/{test_api_e2e,test_database_adapter,test_postgres_config}.py, apps/api/{pyproject.toml,requirements.txt,vercel.json,.env.example}
+- Frontend: apps/web/src/app/api/proxy/[...path]/route.ts, apps/web/src/lib/server/backend.ts, apps/web/src/lib/api/{client,config,capabilities,rooms,matching,topics,progress}.ts, apps/web/src/lib/hooks/{useWebRTC,useMediaPreview,useDashboardContext}.ts(x), apps/web/src/lib/storage/preferences.ts, apps/web/src/components/rooms/{RoomsDashboard,CreateRoomDialog,JoinRoomClient,MeetingWorkspace,RoomLobby,SharedTopicWheel,VideoParticipantGrid,ParticipantTile,MeetingControls,InviteFriends}.tsx, apps/web/src/components/solo/{SoloPracticeWorkspace,CameraPreview,SoloTopicSelector,SoloPracticeControls,SoloSessionSummary}.tsx, apps/web/src/components/speak/{SpeakMatchView,InterestSelector,TopicWheel,SelectedTopic,MatchingStatus,MatchFound,VideoConversation}.tsx, apps/web/src/components/dashboard/{OverviewView,OverviewContextPanel,RecentConversations,SpeakingStats,WelcomeSection,DashboardShell,DashboardSidebar}.tsx, apps/web/src/components/settings/SettingsView.tsx, apps/web/src/components/progress/ProgressView.tsx, apps/web/src/components/auth/{LoginForm,SignupForm}.tsx
+Files created:
+- docs/qa/feature-functionality-audit.md
+Files modified:
+- progress.md (appended this entry only; no application code modified)
+Graphify usage: graphify CLI is not installed on PATH; consulted existing graphify-out/GRAPH_REPORT.md and verified all relationships directly in source files.
+Tests and commands executed:
+- git status / git log
+- pnpm --filter @letspeak/web typecheck
+- pnpm --filter @letspeak/web lint
+- pnpm --filter @letspeak/web build
+- apps/api: uv sync --frozen (into gitignored .venv), ./.venv/bin/python -m unittest discover -s tests -v, ./.venv/bin/ruff check ., ./.venv/bin/mypy app
+Results:
+- Web typecheck (`tsc --noEmit`): PASS
+- Web lint (`eslint .`): PASS
+- Web production build (`next build`): PASS (15 routes built)
+- Backend unit tests (`unittest`): 12 unit tests PASS; `LetspeakApiTests` (DB E2E) SKIPPED (`LETSPEAK_RUN_DB_TESTS=1` unset; Prisma Postgres env absent)
+- Backend `ruff check .`: PASS
+- Backend `mypy app` (strict): PASS (32 source files)
+- Live multi-user browser E2E against FastAPI + PostgreSQL: BLOCKED (missing `apps/api/.env` and Prisma Postgres URLs)
+Bugs found:
+- [CRITICAL] Speak & Match: `SpeakMatchView.tsx` closes `/ws/matching` during `spinning` -> `searching` phase transition (`useEffect([phase])`), causing `matching_queue_ws` to immediately cancel the user's queue ticket on the backend.
+- [HIGH] Solo Practice: `apps/api/app/routers/sessions.py` inserts `1`/`0` integers into PostgreSQL `BOOLEAN` columns (`solo_sessions.used_camera`, `used_mic`), failing with `DatatypeMismatch` (HTTP 500) on PostgreSQL.
+- [HIGH] Practice Rooms & Speak & Match: `useWebRTC.ts` creates transceivers without `streams` and uses `replaceTrack` + `ontrack` (`inboundStream ?? current.stream`), dropping either remote audio or remote video on peers.
+- [HIGH] Practice Rooms & Speak & Match: WebSockets connect directly to `WS_BASE_URL` bypassing `/api/proxy/*` while auth cookies live on the Next.js proxy origin, breaking WS auth cross-origin; `apps/api/vercel.json` targets serverless `@vercel/python` which cannot sustain stateful WebSockets.
+- [MEDIUM] Practice Rooms: Lobby participants connect to `useWebRTC` before clicking "Join Meeting", appearing as phantom tiles; `SharedTopicWheel` loses custom categories on refresh and reveals `selected_topic` mid-spin; tab-close does not release room capacity; empty rooms stay open; topbar says "Live" based on WS signaling rather than WebRTC media; `handleJoinMeeting` errors replace the whole lobby UI.
+- [MEDIUM] Solo Practice: AI feedback (audio recording, transcription, fluency/pronunciation analysis) is not implemented (`aiFeedback: false`, honest UI copy).
+- [MEDIUM] Speak & Match: Interests/proficiency/duration are only stored in `localStorage` instead of `/users/me/profile`; invalid interest categories are silently replaced instead of rejected; pre-call "Cancel & leave" writes a 60s speaking session to history.
+- [LOW] Practice Rooms / Solo / Speak & Match: Missing `.catch()` in `RoomsDashboard` and `SoloPracticeWorkspace` (`handleGenerateTopic`); `end_room` credits users who had left early; wheel slice index mismatch when >2 categories selected; `notified_partner_id` exposed in `MatchingStateOut`.
+External dependencies missing:
+- `apps/api/.env` (`LETSPEAK_DATABASE_URL`, `LETSPEAK_DIRECT_DATABASE_URL` for Prisma Postgres)
+- TURN server credentials (STUN-only WebRTC today)
+- LiveKit credentials (`LIVEKIT_*` unused)
+- Speech-to-text / audio analysis service for Solo AI feedback
+Confirmation: No application source files, database models, configurations, or unrelated features were modified.
+Next recommended steps:
+1. Review `docs/qa/feature-functionality-audit.md` and approve fixes for the scoped bugs (starting with `sessions.py` boolean fix, `SpeakMatchView.tsx` WS effect fix, `useWebRTC.ts` MediaStream/ontrack fix, and `MeetingWorkspace.tsx` lobby WebRTC gating).
+2. Configure `apps/api/.env` with Prisma Postgres URLs and run `alembic upgrade head` + `LETSPEAK_RUN_DB_TESTS=1` E2E tests + real multi-browser verification.
+
+
+2026-12-13
+Task: Premium UI/UX Refinement & Responsive Design (`apps/web`)
+Status: TESTED (frontend verification complete; live FastAPI/DB runtime still blocked by missing `apps/api/.env`)
+Pages and components inspected:
+- Public/auth routes and components: `layout.tsx`, `globals.css`, `SiteNav.tsx`, `Hero.tsx`, `Problem.tsx`, `HowItWorks.tsx`, `Features.tsx`, `TopicWheel.tsx`, `AiAssistant.tsx`, `Faq.tsx`, `FinalCta.tsx`, `LoginForm.tsx`, `SignupForm.tsx`
+- Authenticated dashboard shell and all feature views: `dashboard.css`, `DashboardShell.tsx`, `DashboardSidebar.tsx`, `UserProfileMenu.tsx`, `WelcomeSection.tsx`, `OverviewView.tsx`, `OverviewContextPanel.tsx`, `SpeakingStats.tsx`, `RecentConversations.tsx`, `SpeakMatchView.tsx`, `speak/TopicWheel.tsx`, `SelectedTopic.tsx`, `MatchFound.tsx`, `SoloPracticeWorkspace.tsx`, `CameraPreview.tsx`, `RoomsDashboard.tsx`, `SharedTopicWheel.tsx`, `dashboard/assistant/page.tsx`, `MessagesView.tsx`, `ProgressView.tsx`, `SettingsView.tsx`
+Visual issues identified and resolved:
+- Removed hero image (`Hero.tsx`) and replaced hero visual with typography-led surface and tabular step numbering (`01`–`03`).
+- Eliminated decorative italics (`.serif-i`, `Instrument_Serif`) across public/auth/dashboard headings; standardized on `Onest` (`--sans`) with `.accent-word` weight/color emphasis.
+- Replaced all 4 generic circular SVG topic wheels with a shared mechanical 3-reel combination-lock selector (`TopicReel`) showing dial number, category, and topic inside a 3-row viewport with CSS `translate3d` smooth deceleration and `prefers-reduced-motion` support.
+- Smoothed desktop sidebar collapse/expand transitions and mobile drawer slide transitions in `DashboardSidebar.tsx` and `dashboard.css` without unmounting label DOM or tabbing into collapsed hidden `.ls-brand`.
+- Added body scroll lock, Escape closing, and breakpoint resize auto-close guards to both `SiteNav.tsx` (1061px) and `DashboardShell.tsx` (1024px).
+- Flattened `.ls-context-col` into a hairline-divided rail, refined `CameraPreview.tsx` overlay badges so mobile `360px` never overlaps CTA controls, and polished mobile split-pane thread views in `dashboard.css`.
+- Fixed bug discovered in `SpeakMatchView.tsx` where `useEffect([phase])` closed `/ws/matching` during `spinning` -> `searching` transition, and guarded against stale poll responses across rapid cancel/restart attempts.
+- Fixed idle reset synchronization in `speak/TopicWheel.tsx` when parent clears `selectedTopic` on interest toggle.
+- Fixed `.interest-chip:hover:not(:disabled):not([aria-pressed="true"])` specificity in `globals.css`.
+- Added missing `.catch()` error handling in `RoomsDashboard.tsx` and `SoloPracticeWorkspace.tsx` (`handleGenerateTopic`).
+New files created:
+- `apps/web/src/components/TopicReel.tsx` — Shared mechanical 3-reel topic selector component (created to replace 4 duplicated SVG pie wheels without adding npm animation dependencies).
+Files modified:
+- `apps/web/src/app/layout.tsx`, `apps/web/src/app/globals.css`, `apps/web/src/app/dashboard/dashboard.css`, `apps/web/src/app/dashboard/assistant/page.tsx`
+- `apps/web/src/components/{Hero,SiteNav,Problem,HowItWorks,Features,TopicWheel,AiAssistant,Faq,FinalCta}.tsx`
+- `apps/web/src/components/auth/{LoginForm,SignupForm}.tsx`
+- `apps/web/src/components/dashboard/{DashboardShell,DashboardSidebar,UserProfileMenu,OverviewView,WelcomeSection}.tsx`
+- `apps/web/src/components/speak/{SpeakMatchView,TopicWheel,SelectedTopic,MatchFound}.tsx`
+- `apps/web/src/components/solo/{CameraPreview,SoloPracticeWorkspace}.tsx`
+- `apps/web/src/components/rooms/{RoomsDashboard,SharedTopicWheel}.tsx`
+- `apps/web/src/components/messages/MessagesView.tsx`, `apps/web/src/components/progress/ProgressView.tsx`, `apps/web/src/components/settings/SettingsView.tsx`
+- `progress.md`
+Dependencies installed: None (reused existing CSS transitions, `Onest`, and project SVG icons).
+Verification commands and results:
+- `pnpm --filter @letspeak/web typecheck`: PASS (`tsc --noEmit`, exit 0)
+- `pnpm --filter @letspeak/web lint`: PASS (`eslint .`, exit 0)
+- `pnpm --filter @letspeak/web build`: PASS (`next build`, 15/15 routes built)
+- Headless Chrome CDP visual & layout audit (`verify_ui.py` against `next start` + local API stub for auth/data rendering across 7 viewports `360px`, `390px`, `430px`, `768px`, `1280px`, `1440px`, `1920px`): 56 route/viewport checks PASS (`overflows: []`), landing reel spin (`Street food`, `ls-reel-housing is-selected`) PASS, `Speak & Match` spin state PASS, desktop sidebar collapse (`false -> true`) PASS, mobile drawer open (`true`) PASS, screenshot inspection PASS.
+- CodeRabbit CLI (`coderabbit review --plain --type uncommitted`): executed (6 findings, 2 unverified). 1 critical was a false positive because untracked `TopicReel.tsx` is not included in `--type uncommitted`; all 5 minor findings + 1 confirmed unverified finding (`speak/TopicWheel.tsx` null reset) were fixed and re-verified with typecheck, lint, build, and CDP browser checks.
+Remaining issues:
+- Backend FastAPI server and Prisma Postgres database remain unconfigured locally (`apps/api/.env` missing), so authenticated data and WebSocket matching against the live Python API were not exercised without the local proxy stub.
+- Pre-existing unused files `apps/web/src/components/Experience.tsx` (commented out in `page.tsx`) and `apps/web/src/components/DashboardClient.tsx` (unused by `/dashboard`) were left untouched outside scope.
+

@@ -28,7 +28,11 @@ const PRIMARY_NAV = [
   { href: "/dashboard/progress", label: "My Progress", icon: ProgressIcon },
 ] as const;
 
-export function DashboardSidebar() {
+export function DashboardSidebar({
+  apiStatus = "checking",
+}: {
+  apiStatus?: "checking" | "online" | "offline";
+}) {
   const pathname = usePathname();
   const {
     sidebarCollapsed,
@@ -45,13 +49,11 @@ export function DashboardSidebar() {
 
   return (
     <>
-      {mobileNavOpen ? (
-        <div
-          className="ls-drawer-backdrop"
-          aria-hidden="true"
-          onClick={() => setMobileNavOpen(false)}
-        />
-      ) : null}
+      <div
+        className={`ls-drawer-backdrop${mobileNavOpen ? " is-open" : ""}`}
+        aria-hidden="true"
+        onClick={() => setMobileNavOpen(false)}
+      />
 
       <aside
         className={`ls-sidebar${sidebarCollapsed ? " is-collapsed" : ""}${
@@ -67,7 +69,7 @@ export function DashboardSidebar() {
             onClick={() => setMobileNavOpen(false)}
           >
             <span className="brand-mark" aria-hidden="true" />
-            {!sidebarCollapsed ? <span className="ls-brand-word">letspeak</span> : null}
+            <span className="ls-brand-word">letspeak</span>
           </Link>
 
           <button
@@ -104,7 +106,7 @@ export function DashboardSidebar() {
                 onClick={() => setMobileNavOpen(false)}
               >
                 <Icon className="ls-nav-icon" />
-                {!sidebarCollapsed ? <span>{item.label}</span> : null}
+                <span className="ls-nav-label">{item.label}</span>
               </Link>
             );
           })}
@@ -120,7 +122,7 @@ export function DashboardSidebar() {
               onClick={() => setMobileNavOpen(false)}
             >
               <SettingsIcon className="ls-nav-icon" />
-              {!sidebarCollapsed ? <span>Settings</span> : null}
+              <span className="ls-nav-label">Settings</span>
             </Link>
 
             <button
@@ -133,7 +135,7 @@ export function DashboardSidebar() {
               }}
             >
               <HelpIcon className="ls-nav-icon" />
-              {!sidebarCollapsed ? <span>Help &amp; Support</span> : null}
+              <span className="ls-nav-label">Help &amp; Support</span>
             </button>
           </nav>
 
@@ -141,6 +143,23 @@ export function DashboardSidebar() {
             collapsed={sidebarCollapsed}
             onNavigate={() => setMobileNavOpen(false)}
           />
+
+          <p
+            className="ls-api-status"
+            role="status"
+            aria-live="polite"
+            title={`API ${apiStatus}`}
+          >
+            <span className={`ls-status-dot is-api-${apiStatus}`} aria-hidden="true" />
+            <span className="ls-nav-label">
+              API{" "}
+              {apiStatus === "online"
+                ? "connected"
+                : apiStatus === "offline"
+                  ? "unavailable"
+                  : "checking"}
+            </span>
+          </p>
         </div>
       </aside>
     </>

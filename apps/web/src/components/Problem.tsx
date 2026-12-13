@@ -16,7 +16,7 @@ export function Problem() {
         <Reveal className="problem-copy">
           <p className="eyebrow on-paper">The quiet problem</p>
           <h2 className="display-2" id="problem-heading">
-            You know English. But do you <span className="serif-i">speak</span>{" "}
+            You know English. But do you <span className="accent-word">speak</span>{" "}
             it?
           </h2>
           <p>

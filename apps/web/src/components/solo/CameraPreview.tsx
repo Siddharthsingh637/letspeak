@@ -113,24 +113,26 @@ export function CameraPreview({
           </div>
         )}
 
-        <div className="ls-studio-badges">
-          <span className={`ls-media-pill${cameraEnabled && hasVideoTrack ? " is-on" : ""}`}>
-            {cameraEnabled && hasVideoTrack ? (
-              <VideoIcon width={13} height={13} />
-            ) : (
-              <VideoOffIcon width={13} height={13} />
-            )}
-            <span>{cameraEnabled && hasVideoTrack ? "Camera on" : "Camera off"}</span>
-          </span>
-          <span className={`ls-media-pill${micEnabled && hasAudioTrack ? " is-on" : ""}`}>
-            {micEnabled && hasAudioTrack ? (
-              <MicIcon width={13} height={13} />
-            ) : (
-              <MicOffIcon width={13} height={13} />
-            )}
-            <span>{micEnabled && hasAudioTrack ? "Mic active" : "Mic muted"}</span>
-          </span>
-        </div>
+        {permissionState === "ready" ? (
+          <div className="ls-studio-badges">
+            <span className={`ls-media-pill${cameraEnabled && hasVideoTrack ? " is-on" : ""}`}>
+              {cameraEnabled && hasVideoTrack ? (
+                <VideoIcon width={13} height={13} />
+              ) : (
+                <VideoOffIcon width={13} height={13} />
+              )}
+              <span>{cameraEnabled && hasVideoTrack ? "Camera on" : "Camera off"}</span>
+            </span>
+            <span className={`ls-media-pill${micEnabled && hasAudioTrack ? " is-on" : ""}`}>
+              {micEnabled && hasAudioTrack ? (
+                <MicIcon width={13} height={13} />
+              ) : (
+                <MicOffIcon width={13} height={13} />
+              )}
+              <span>{micEnabled && hasAudioTrack ? "Mic active" : "Mic muted"}</span>
+            </span>
+          </div>
+        ) : null}
       </div>
 
       {errorMessage && permissionState === "ready" ? (

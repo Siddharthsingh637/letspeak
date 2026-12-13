@@ -30,7 +30,7 @@ export function AiAssistant() {
         <Reveal className="ai-copy">
           <p className="eyebrow">Why Let&rsquo;sSpeak · AI assistant</p>
           <h2 className="display-2" id="ai-heading">
-            Your personal English <span className="serif-i">companion.</span>
+            Your personal English <span className="accent-word">companion.</span>
           </h2>
           <p className="lede" style={{ marginTop: 20 }}>
             People give Let&rsquo;sSpeak its courage. The AI assistant gives it

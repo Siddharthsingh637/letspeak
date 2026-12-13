@@ -98,7 +98,7 @@ export function SignupForm() {
     <>
       <p className="eyebrow">Create your account</p>
       <h1>
-        Start <span className="serif-i">speaking</span> today.
+        Start <span className="accent-word">speaking</span> today.
       </h1>
       <p className="auth-intro">
         Your first conversation is one topic spin away. Create an account to

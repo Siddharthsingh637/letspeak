@@ -39,7 +39,7 @@ export function MatchFound({
       <div className="ls-panel">
         <p className="ls-eyebrow">Match found</p>
         <h2>
-          Meet <span className="serif-i">{match.partner.full_name}.</span>
+          Meet <span className="accent-word">{match.partner.full_name}.</span>
         </h2>
         <p className="ls-muted-copy">
           Proficiency: <strong>{match.partner.proficiency}</strong> · Planned length:{" "}

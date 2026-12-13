@@ -40,7 +40,7 @@ export function Features() {
         <Reveal className="section-head">
           <p className="eyebrow">Features</p>
           <h2 className="display-2" id="features-heading">
-            Everything you need to <span className="serif-i">actually</span>{" "}
+            Everything you need to <span className="accent-word">actually</span>{" "}
             speak.
           </h2>
           <p className="lede">

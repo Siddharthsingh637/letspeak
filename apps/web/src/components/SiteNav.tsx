@@ -31,6 +31,27 @@ export function SiteNav() {
     return () => window.removeEventListener("scroll", onScroll);
   }, []);
 
+  useEffect(() => {
+    if (!open) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    const mq = window.matchMedia("(min-width: 1061px)");
+    const onBreakpoint = () => {
+      if (mq.matches) setOpen(false);
+    };
+    if (mq.matches) setOpen(false);
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setOpen(false);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    mq.addEventListener("change", onBreakpoint);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener("keydown", onKeyDown);
+      mq.removeEventListener("change", onBreakpoint);
+    };
+  }, [open]);
+
   return (
     <header className={`site-nav${scrolled || open ? " is-scrolled" : ""}`}>
       <div className="container nav-inner">

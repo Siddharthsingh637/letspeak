@@ -29,7 +29,7 @@ export function HowItWorks() {
           <p className="eyebrow on-paper">How it works</p>
           <h2 className="display-2" id="how-heading">
             Three steps. One more{" "}
-            <span className="serif-i">confident</span> you.
+            <span className="accent-word">confident</span> you.
           </h2>
         </Reveal>
 
@@ -48,33 +48,15 @@ export function HowItWorks() {
         </Reveal>
 
         <Reveal>
-          <p
-            style={{
-              fontSize: 12,
-              letterSpacing: "0.22em",
-              textTransform: "uppercase",
-              color: "var(--paper-muted)",
-              marginBottom: 18,
-            }}
-          >
-            Step two, live — try it now
-          </p>
+          <p className="how-preview-kicker">Step two, live — try it now</p>
           <TopicWheel />
         </Reveal>
 
         <Reveal>
-          <p
-            style={{
-              marginTop: 22,
-              fontSize: 14,
-              color: "var(--paper-muted)",
-              maxWidth: "42rem",
-              lineHeight: 1.7,
-            }}
-          >
+          <p className="how-preview-note">
             This preview runs entirely in your browser. In Let&rsquo;sSpeak the
-            same wheel draws from the interests and level you choose at signup,
-            and the topic carries straight into your matched conversation.
+            same selector draws from the interests and level you choose, and the
+            selected topic carries straight into your matched conversation.
           </p>
         </Reveal>
       </div>

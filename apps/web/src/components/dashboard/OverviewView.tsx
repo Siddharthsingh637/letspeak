@@ -81,7 +81,7 @@ export function OverviewView() {
           <div className="ls-centerpiece-head">
             <p className="ls-eyebrow on-paper">Spin &amp; match</p>
             <h2 id="spin-match-heading">
-              Let&rsquo;s find something to <span className="serif-i">talk about.</span>
+              Let&rsquo;s find something to <span className="accent-word">talk about.</span>
             </h2>
             <p>Your interests. A random topic. A new conversation.</p>
           </div>

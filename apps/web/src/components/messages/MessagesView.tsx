@@ -63,7 +63,7 @@ export function MessagesView() {
         <div>
           <p className="ls-eyebrow">Messages</p>
           <h1>
-            Stay in <span className="serif-i">conversation.</span>
+            Stay in <span className="accent-word">conversation.</span>
           </h1>
           <p className="ls-page-sub">
             Follow up with partners you have spoken with and share new topics to

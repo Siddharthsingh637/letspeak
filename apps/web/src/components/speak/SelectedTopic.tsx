@@ -52,7 +52,7 @@ export function SelectedTopic({
           <p>
             {spinning
               ? "Drawing one conversation starter from your selected interest categories."
-              : "Spin the wheel to pick a topic exclusively from your active interests."}
+              : "Spin the selector to pick a topic exclusively from your active interests."}
           </p>
         </div>
       )}

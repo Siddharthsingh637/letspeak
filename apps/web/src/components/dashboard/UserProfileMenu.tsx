@@ -108,14 +108,12 @@ export function UserProfileMenu({
             className={`ls-avatar-dot${preferences.privacyShowOnlineStatus ? " is-online" : ""}`}
           />
         </span>
-        {!collapsed ? (
-          <span className="ls-user-info">
-            <span className="ls-user-name">{displayName}</span>
-            <span className="ls-user-sub">
-              {levelLabel} · {statusLabel}
-            </span>
+        <span className="ls-user-info">
+          <span className="ls-user-name">{displayName}</span>
+          <span className="ls-user-sub">
+            {levelLabel} · {statusLabel}
           </span>
-        ) : null}
+        </span>
       </button>
     </div>
   );

@@ -62,9 +62,12 @@ export function SoloPracticeWorkspace() {
   async function handleGenerateTopic() {
     if (phase !== "ready" || generatingTopic) return;
     setGeneratingTopic(true);
+    setCategoryNotice(null);
     try {
       const next = await fetchRandomTopic(selectedCategories, topic?.id);
       setTopic(next);
+    } catch {
+      setCategoryNotice("Could not load a new topic right now. Using your current prompt.");
     } finally {
       setGeneratingTopic(false);
     }
@@ -133,7 +136,7 @@ export function SoloPracticeWorkspace() {
         <div>
           <p className="ls-eyebrow">Solo practice</p>
           <h1>
-            Your private <span className="serif-i">speaking studio.</span>
+            Your private <span className="accent-word">speaking studio.</span>
           </h1>
           <p className="ls-page-sub">
             Practice answering prompts aloud in front of your camera at your own pace.

@@ -34,7 +34,7 @@ export function Faq() {
         <Reveal className="section-head">
           <p className="eyebrow">Questions</p>
           <h2 className="display-2" id="faq-heading">
-            Before you <span className="serif-i">speak.</span>
+            Before you <span className="accent-word">speak.</span>
           </h2>
         </Reveal>
 
