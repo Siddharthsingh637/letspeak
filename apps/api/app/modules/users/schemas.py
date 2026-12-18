@@ -36,6 +36,7 @@ class UserProfileOut(BaseModel):
     notify_weekly_summary: bool
     privacy_show_online_status: bool
     privacy_share_proficiency: bool
+    onboarding_completed: bool = False
 
 
 class UserProfilePatch(BaseModel):
@@ -52,6 +53,7 @@ class UserProfilePatch(BaseModel):
     notify_weekly_summary: bool | None = None
     privacy_show_online_status: bool | None = None
     privacy_share_proficiency: bool | None = None
+    complete_onboarding: bool | None = None
 
     @field_validator("full_name", mode="before")
     @classmethod

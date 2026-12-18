@@ -4,6 +4,12 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, WebSocket, WebSocketDisconnect
 
+from app.core.rate_limit import (
+    POLICY_GENERAL_READ,
+    POLICY_GENERAL_WRITE,
+    POLICY_MATCHING_START,
+    rate_limit_dependency,
+)
 from app.core.security import COOKIE_NAME, UserOut, get_current_user, get_user_from_token
 from app.db import connect
 from app.schemas.matching import (
@@ -24,7 +30,19 @@ router = APIRouter(prefix="/matching", tags=["matching"])
 ws_router = APIRouter(tags=["matching-ws"])
 
 
-@router.post("/start", response_model=MatchingStateOut)
+@router.post(
+    "/start",
+    response_model=MatchingStateOut,
+    dependencies=[
+        Depends(
+            rate_limit_dependency(
+                POLICY_MATCHING_START,
+                scope_by="user",
+                detail="Too many matching requests. Please wait before starting a new search.",
+            )
+        )
+    ],
+)
 async def start_matching(
     payload: StartMatchingRequest,
     current_user: Annotated[UserOut, Depends(get_current_user)],
@@ -58,14 +76,22 @@ async def start_matching(
     return state
 
 
-@router.get("/status", response_model=MatchingStateOut)
+@router.get(
+    "/status",
+    response_model=MatchingStateOut,
+    dependencies=[Depends(rate_limit_dependency(POLICY_GENERAL_READ, scope_by="user"))],
+)
 async def matching_status(
     current_user: Annotated[UserOut, Depends(get_current_user)],
 ) -> MatchingStateOut:
     return matching_service.get_matching_status(current_user)
 
 
-@router.post("/cancel", status_code=204)
+@router.post(
+    "/cancel",
+    status_code=204,
+    dependencies=[Depends(rate_limit_dependency(POLICY_GENERAL_WRITE, scope_by="user"))],
+)
 async def cancel_matching(
     current_user: Annotated[UserOut, Depends(get_current_user)],
 ) -> None:
@@ -73,7 +99,11 @@ async def cancel_matching(
     await queue_ws_manager.send_event(current_user.id, {"type": "match_cancelled"})
 
 
-@router.get("/matches/{match_id}", response_model=ActiveMatchOut)
+@router.get(
+    "/matches/{match_id}",
+    response_model=ActiveMatchOut,
+    dependencies=[Depends(rate_limit_dependency(POLICY_GENERAL_READ, scope_by="user"))],
+)
 async def get_match(
     match_id: str,
     current_user: Annotated[UserOut, Depends(get_current_user)],
@@ -81,7 +111,11 @@ async def get_match(
     return matching_service.get_match_detail(match_id, current_user)
 
 
-@router.post("/matches/{match_id}/end", response_model=ActiveMatchOut)
+@router.post(
+    "/matches/{match_id}/end",
+    response_model=ActiveMatchOut,
+    dependencies=[Depends(rate_limit_dependency(POLICY_GENERAL_WRITE, scope_by="user"))],
+)
 async def end_match(
     match_id: str,
     current_user: Annotated[UserOut, Depends(get_current_user)],
@@ -98,7 +132,11 @@ async def end_match(
     return detail
 
 
-@router.post("/block", status_code=204)
+@router.post(
+    "/block",
+    status_code=204,
+    dependencies=[Depends(rate_limit_dependency(POLICY_GENERAL_WRITE, scope_by="user"))],
+)
 async def block_user(
     payload: BlockUserRequest,
     current_user: Annotated[UserOut, Depends(get_current_user)],
@@ -116,12 +154,22 @@ async def block_user(
         await match_ws_manager.close_channel(match_id, reason="Match ended by block")
 
 
+def _ws_token(websocket: WebSocket) -> str | None:
+    token = websocket.query_params.get("token")
+    if token:
+        return token
+    auth_header = websocket.headers.get("authorization", "")
+    if auth_header.lower().startswith("bearer "):
+        return auth_header[7:].strip()
+    return websocket.cookies.get(COOKIE_NAME)
+
+
 @ws_router.websocket("/ws/matching")
 async def matching_queue_ws(websocket: WebSocket) -> None:
     if not is_valid_ws_origin(websocket):
         await websocket.close(code=4403, reason="Invalid origin")
         return
-    user = get_user_from_token(websocket.cookies.get(COOKIE_NAME))
+    user = get_user_from_token(_ws_token(websocket))
     if user is None:
         await websocket.close(code=4401, reason="Not authenticated")
         return
@@ -148,7 +196,7 @@ async def match_call_ws(websocket: WebSocket, match_id: str) -> None:
     if not is_valid_ws_origin(websocket):
         await websocket.close(code=4403, reason="Invalid origin")
         return
-    user = get_user_from_token(websocket.cookies.get(COOKIE_NAME))
+    user = get_user_from_token(_ws_token(websocket))
     if user is None:
         await websocket.close(code=4401, reason="Not authenticated")
         return

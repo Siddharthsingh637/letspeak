@@ -6,6 +6,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
+from app.core.rate_limit import POLICY_GENERAL_READ, POLICY_GENERAL_WRITE, rate_limit_dependency
 from app.core.security import UserOut, get_current_user
 from app.db import connect, immediate_transaction
 from app.services.topic_service import get_topic_by_id
@@ -58,7 +59,12 @@ class ProgressSummaryOut(BaseModel):
     recent_sessions: list[RecentSessionOut]
 
 
-@router.post("/solo", response_model=SoloSessionOut, status_code=201)
+@router.post(
+    "/solo",
+    response_model=SoloSessionOut,
+    status_code=201,
+    dependencies=[Depends(rate_limit_dependency(POLICY_GENERAL_WRITE, scope_by="user"))],
+)
 async def record_solo_session(
     payload: RecordSoloSessionRequest,
     current_user: Annotated[UserOut, Depends(get_current_user)],
@@ -81,8 +87,8 @@ async def record_solo_session(
                 topic["category"],
                 topic["prompt"],
                 payload.duration_seconds,
-                1 if payload.used_camera else 0,
-                1 if payload.used_mic else 0,
+                bool(payload.used_camera),
+                bool(payload.used_mic),
                 now_iso,
             ),
         )
@@ -112,7 +118,11 @@ async def record_solo_session(
     )
 
 
-@router.get("/progress", response_model=ProgressSummaryOut)
+@router.get(
+    "/progress",
+    response_model=ProgressSummaryOut,
+    dependencies=[Depends(rate_limit_dependency(POLICY_GENERAL_READ, scope_by="user"))],
+)
 async def get_progress(
     current_user: Annotated[UserOut, Depends(get_current_user)],
 ) -> ProgressSummaryOut:

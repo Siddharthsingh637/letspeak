@@ -1,5 +1,6 @@
 "use client";
 
+import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -17,11 +18,26 @@ import type { TopicCategory } from "@/lib/api/topics";
 import { useDashboard } from "@/lib/hooks/useDashboardContext";
 import { useMediaPreview } from "@/lib/hooks/useMediaPreview";
 import { useWebRTC } from "@/lib/hooks/useWebRTC";
-import { InviteFriends } from "./InviteFriends";
-import { MeetingControls } from "./MeetingControls";
 import { RoomLobby } from "./RoomLobby";
-import { SharedTopicWheel, type SharedSpinEvent } from "./SharedTopicWheel";
-import { VideoParticipantGrid, type GridParticipant } from "./VideoParticipantGrid";
+import type { SharedSpinEvent } from "./SharedTopicWheel";
+import type { GridParticipant } from "./VideoParticipantGrid";
+
+const InviteFriends = dynamic(
+  () => import("./InviteFriends").then((mod) => mod.InviteFriends),
+  { ssr: false },
+);
+const MeetingControls = dynamic(
+  () => import("./MeetingControls").then((mod) => mod.MeetingControls),
+  { ssr: false },
+);
+const SharedTopicWheel = dynamic(
+  () => import("./SharedTopicWheel").then((mod) => mod.SharedTopicWheel),
+  { ssr: false },
+);
+const VideoParticipantGrid = dynamic(
+  () => import("./VideoParticipantGrid").then((mod) => mod.VideoParticipantGrid),
+  { ssr: false },
+);
 
 export function MeetingWorkspace({ roomId }: { roomId: string }) {
   const router = useRouter();

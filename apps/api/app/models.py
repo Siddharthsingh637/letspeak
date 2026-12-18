@@ -8,16 +8,21 @@ from sqlalchemy import (
     Integer,
     Text,
     UniqueConstraint,
+    text,
 )
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.postgres import Base
 
 __all__ = [
+    "AiConcurrencyLease",
+    "AiUsageDaily",
     "Base",
     "DirectMessage",
     "MatchingQueue",
+    "OAuthAccount",
     "PracticeRoom",
+    "RateLimitBucket",
     "RoomParticipant",
     "SessionRecord",
     "SoloSession",
@@ -28,17 +33,94 @@ __all__ = [
     "UserGoal",
     "UserInterest",
     "UserProfile",
+    "VerificationToken",
 ]
 
 
 class User(Base):
     __tablename__ = "users"
+    __table_args__ = (
+        CheckConstraint("email = lower(btrim(email))", name="ck_users_email_normalized"),
+        Index("uq_users_email_normalized", text("lower(btrim(email))"), unique=True),
+    )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     full_name: Mapped[str] = mapped_column(Text, nullable=False)
     email: Mapped[str] = mapped_column(Text, nullable=False, unique=True)
-    password_hash: Mapped[str] = mapped_column(Text, nullable=False)
+    password_hash: Mapped[str | None] = mapped_column(Text, nullable=True)
+    email_verified_at: Mapped[str | None] = mapped_column(Text, nullable=True)
+    avatar_url: Mapped[str | None] = mapped_column(Text, nullable=True)
+    onboarding_completed: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default="false"
+    )
     created_at: Mapped[str] = mapped_column(Text, nullable=False)
+    updated_at: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+
+class OAuthAccount(Base):
+    __tablename__ = "oauth_accounts"
+    __table_args__ = (
+        UniqueConstraint("provider", "provider_account_id", name="uq_oauth_accounts_provider_id"),
+        UniqueConstraint("user_id", "provider", name="uq_oauth_accounts_user_provider"),
+        Index("idx_oauth_accounts_user", "user_id"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    provider: Mapped[str] = mapped_column(Text, nullable=False)
+    provider_account_id: Mapped[str] = mapped_column(Text, nullable=False)
+    created_at: Mapped[str] = mapped_column(Text, nullable=False)
+
+
+class VerificationToken(Base):
+    __tablename__ = "verification_tokens"
+    __table_args__ = (Index("idx_verification_tokens_identifier", "identifier"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    identifier: Mapped[str] = mapped_column(Text, nullable=False)
+    token_hash: Mapped[str] = mapped_column(Text, nullable=False, unique=True)
+    expires_at: Mapped[str] = mapped_column(Text, nullable=False)
+    created_at: Mapped[str] = mapped_column(Text, nullable=False)
+
+
+class RateLimitBucket(Base):
+    __tablename__ = "rate_limit_buckets"
+    __table_args__ = (Index("idx_rate_limit_buckets_expires", "expires_at"),)
+
+    bucket_key: Mapped[str] = mapped_column(Text, primary_key=True)
+    count: Mapped[int] = mapped_column(Integer, nullable=False)
+    expires_at: Mapped[int] = mapped_column(Integer, nullable=False)
+
+
+class AiConcurrencyLease(Base):
+    __tablename__ = "ai_concurrency_leases"
+    __table_args__ = (Index("idx_ai_concurrency_user_exp", "user_id", "expires_at"),)
+
+    lease_id: Mapped[str] = mapped_column(Text, primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    expires_at: Mapped[int] = mapped_column(Integer, nullable=False)
+
+
+class AiUsageDaily(Base):
+    __tablename__ = "ai_usage_daily"
+
+    user_id: Mapped[int] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), primary_key=True
+    )
+    usage_date: Mapped[str] = mapped_column(Text, primary_key=True)
+    request_count: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default="0"
+    )
+    prompt_tokens: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default="0"
+    )
+    completion_tokens: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default="0"
+    )
+    total_tokens: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default="0"
+    )
+    updated_at: Mapped[str] = mapped_column(Text, nullable=False)
 
 
 class SessionRecord(Base):

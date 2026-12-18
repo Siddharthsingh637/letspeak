@@ -16,6 +16,8 @@ from app.postgres import get_session_factory
 _INSERT_ID_TABLES = frozenset(
     {
         "users",
+        "oauth_accounts",
+        "verification_tokens",
         "sessions",
         "user_blocks",
         "practice_rooms",

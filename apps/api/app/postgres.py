@@ -6,7 +6,7 @@ from collections.abc import Iterator
 from functools import lru_cache
 from urllib.parse import parse_qs, urlsplit
 
-from sqlalchemy import Engine, create_engine, text
+from sqlalchemy import Engine, create_engine, event, text
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 
 
@@ -59,24 +59,43 @@ def database_url(*, for_migrations: bool = False) -> str:
     return normalized
 
 
+def _validated_test_schema() -> str:
+    schema = os.environ.get("LETSPEAK_DB_SCHEMA", "").strip()
+    if not schema:
+        return ""
+    if not re.fullmatch(r"[a-z][a-z0-9_]{0,62}", schema):
+        raise RuntimeError("LETSPEAK_DB_SCHEMA must be a simple lowercase PostgreSQL identifier.")
+    return schema
+
+
 @lru_cache(maxsize=1)
 def get_engine() -> Engine:
     """Create one synchronous engine; hide SQL parameters and check pool health."""
-    return create_engine(
+    schema = _validated_test_schema()
+    engine = create_engine(
         database_url(),
         pool_pre_ping=True,
         hide_parameters=True,
-        connect_args=database_connect_args(),
     )
+    if schema:
+        # Prisma's PgBouncer pooler rejects startup `options`, so apply search_path via session SQL.
+        def _apply_search_path(dbapi_conn: object, *_args: object) -> None:
+            cursor = dbapi_conn.cursor()  # type: ignore[attr-defined]
+            try:
+                cursor.execute(f'SET search_path TO "{schema}"')
+            finally:
+                cursor.close()
+
+        event.listen(engine, "connect", _apply_search_path)
+        event.listen(engine, "checkout", _apply_search_path)
+    return engine
 
 
 def database_connect_args() -> dict[str, str]:
-    """Add a validated search path for isolated same-database test schemas."""
-    schema = os.environ.get("LETSPEAK_DB_SCHEMA", "").strip()
+    """Add a validated search path for isolated same-database test schemas (direct URLs)."""
+    schema = _validated_test_schema()
     if not schema:
         return {}
-    if not re.fullmatch(r"[a-z][a-z0-9_]{0,62}", schema):
-        raise RuntimeError("LETSPEAK_DB_SCHEMA must be a simple lowercase PostgreSQL identifier.")
     return {"options": f"-csearch_path={schema}"}
 
 

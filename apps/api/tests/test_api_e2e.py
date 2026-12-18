@@ -6,6 +6,7 @@ import json
 import os
 import socket
 import subprocess
+import tempfile
 import time
 import unittest
 import urllib.error
@@ -16,6 +17,7 @@ from pathlib import Path
 import websockets
 from sqlalchemy import Engine, create_engine, text
 
+from app.core.security import sign_backend_token
 from app.postgres import database_url
 
 
@@ -26,23 +28,33 @@ def _free_port() -> int:
 
 
 class ApiClient:
-    def __init__(self, base_url: str) -> None:
+    def __init__(self, base_url: str, bearer_token: str | None = None) -> None:
         self.base_url = base_url
+        self.bearer_token = bearer_token
         self.jar = http.cookiejar.CookieJar()
         self.opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(self.jar))
 
     def request(
-        self, method: str, path: str, body: dict[str, object] | None = None
+        self,
+        method: str,
+        path: str,
+        body: dict[str, object] | None = None,
+        *,
+        headers: dict[str, str] | None = None,
     ) -> tuple[int, dict[str, object] | list[object] | None]:
         data = json.dumps(body).encode("utf-8") if body is not None else None
-        headers = {"Accept": "application/json"}
+        req_headers = {"Accept": "application/json"}
+        if self.bearer_token:
+            req_headers["Authorization"] = f"Bearer {self.bearer_token}"
         if data is not None:
-            headers["Content-Type"] = "application/json"
+            req_headers["Content-Type"] = "application/json"
+        if headers:
+            req_headers.update(headers)
         req = urllib.request.Request(
-            f"{self.base_url}{path}", data=data, headers=headers, method=method
+            f"{self.base_url}{path}", data=data, headers=req_headers, method=method
         )
         try:
-            with self.opener.open(req, timeout=5) as resp:
+            with self.opener.open(req, timeout=20) as resp:
                 raw = resp.read().decode("utf-8")
                 return resp.status, json.loads(raw) if raw else None
         except urllib.error.HTTPError as err:
@@ -56,6 +68,7 @@ class ApiClient:
 
 class LetspeakApiTests(unittest.TestCase):
     proc: subprocess.Popen[str] | None
+    _log_path: Path | None = None
     schema: str
     direct_engine: Engine
     base_url: str
@@ -88,6 +101,10 @@ class LetspeakApiTests(unittest.TestCase):
             "AI_MAX_TOKENS",
         ):
             env[name] = "disabled" if name == "AI_PROVIDER" else ""
+        env["AI_RATE_LIMIT_PER_MINUTE"] = "3"
+        env["AI_IP_RATE_LIMIT_PER_MINUTE"] = "4"
+        env["BACKEND_TOKEN_SIGNING_KEY"] = "test-e2e-signing-key-with-at-least-32-bytes"
+        os.environ["BACKEND_TOKEN_SIGNING_KEY"] = env["BACKEND_TOKEN_SIGNING_KEY"]
 
         cls.proc = None
         try:
@@ -120,35 +137,41 @@ class LetspeakApiTests(unittest.TestCase):
             port = _free_port()
             cls.base_url = f"http://127.0.0.1:{port}"
             cls.ws_base = f"ws://127.0.0.1:{port}"
-            cls.proc = subprocess.Popen(
-                [
-                    "uv",
-                    "run",
-                    "--env-file",
-                    ".env",
-                    "uvicorn",
-                    "app.main:app",
-                    "--host",
-                    "127.0.0.1",
-                    "--port",
-                    str(port),
-                ],
-                cwd=api_root,
-                env=env,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-                text=True,
-            )
+            fd, log_name = tempfile.mkstemp(prefix="letspeak-e2e-", suffix=".log")
+            os.close(fd)
+            cls._log_path = Path(log_name)
+            with cls._log_path.open("w", encoding="utf-8") as log_handle:
+                cls.proc = subprocess.Popen(
+                    [
+                        str(api_root / ".venv" / "bin" / "uvicorn"),
+                        "app.main:app",
+                        "--host",
+                        "127.0.0.1",
+                        "--port",
+                        str(port),
+                    ],
+                    cwd=api_root,
+                    env=env,
+                    stdout=log_handle,
+                    stderr=subprocess.STDOUT,
+                    text=True,
+                )
 
-            deadline = time.time() + 10
+            deadline = time.time() + 25
             while time.time() < deadline:
+                if cls.proc.poll() is not None:
+                    raise RuntimeError(
+                        f"Uvicorn test server exited early:\n{cls._log_path.read_text(encoding='utf-8')}"
+                    )
                 try:
                     with urllib.request.urlopen(f"{cls.base_url}/health", timeout=1) as response:
                         if response.status == 200:
                             return
                 except (urllib.error.URLError, TimeoutError):
-                    time.sleep(0.15)
-            raise RuntimeError("Uvicorn test server failed to start.")
+                    time.sleep(0.2)
+            raise RuntimeError(
+                f"Uvicorn test server failed to start:\n{cls._log_path.read_text(encoding='utf-8')}"
+            )
         except BaseException:
             if cls.proc is not None:
                 cls.proc.terminate()
@@ -167,6 +190,8 @@ class LetspeakApiTests(unittest.TestCase):
                 cls.proc.wait(timeout=5)
             except subprocess.TimeoutExpired:
                 cls.proc.kill()
+        if cls._log_path is not None:
+            cls._log_path.unlink(missing_ok=True)
         cls._drop_test_schema()
 
     @classmethod
@@ -179,65 +204,297 @@ class LetspeakApiTests(unittest.TestCase):
             connection.execute(text(f'DROP SCHEMA IF EXISTS "{cls.schema}" CASCADE'))
         cls.direct_engine.dispose()
 
-    def _signup(self, name: str, email: str) -> tuple[ApiClient, int]:
-        client = ApiClient(self.base_url)
-        status, data = client.request(
-            "POST",
-            "/auth/signup",
-            {"full_name": name, "email": email, "password": "Password123!"},
+    def _internal_client(self) -> ApiClient:
+        token = sign_backend_token(
+            "nextjs-auth",
+            audience="letspeak-internal-auth",
+            expires_in=120,
+            extra_claims={"scope": "internal_auth"},
         )
-        self.assertEqual(status, 201)
+        return ApiClient(self.base_url, bearer_token=token)
+
+    _signup_counter = 0
+
+    def _signup(self, name: str, email: str, password: str = "TestPass123!") -> tuple[ApiClient, int]:
+        type(self)._signup_counter += 1
+        ip_suffix = (type(self)._signup_counter % 200) + 10
+        internal = self._internal_client()
+        status, data = internal.request(
+            "POST",
+            "/internal/auth/signup",
+            {
+                "full_name": name,
+                "email": email,
+                "password": password,
+                "client_ip": f"198.51.100.{ip_suffix}",
+            },
+        )
+        self.assertEqual(status, 201, msg=f"Internal user signup failed: {data!r}")
         assert isinstance(data, dict)
-        return client, int(data["id"])  # type: ignore[arg-type]
+        user_id = int(data["id"])  # type: ignore[arg-type]
+        jwt_token = sign_backend_token(str(user_id), expires_in=300)
+        return ApiClient(self.base_url, bearer_token=jwt_token), user_id
 
-    def test_signup_duplicate_login_logout_and_persisted_profile(self) -> None:
-        email = f"auth.{time.time_ns()}@example.com"
-        owner, user_id = self._signup("Auth Learner", email)
+    def test_email_password_google_conflict_explicit_linking_and_rate_limits(self) -> None:
+        raw_email = f"  Auth.{time.time_ns()}@Example.COM  "
+        norm_email = raw_email.strip().lower()
+        anonymous = ApiClient(self.base_url)
 
-        duplicate = ApiClient(self.base_url)
-        status, _ = duplicate.request(
+        # Internal auth routes and protected endpoints must reject anonymous callers.
+        st, _ = anonymous.request("GET", f"/internal/auth/users/by-email?email={norm_email}")
+        self.assertEqual(st, 401)
+        st, _ = anonymous.request("GET", "/auth/me")
+        self.assertEqual(st, 401)
+        st, _ = anonymous.request("GET", "/auth/methods")
+        self.assertEqual(st, 401)
+
+        # Direct email + password signup stores normalized email and Argon2id hash, sets session cookie.
+        pw_client = ApiClient(self.base_url)
+        st, created = pw_client.request(
             "POST",
             "/auth/signup",
-            {"full_name": "Auth Learner", "email": email, "password": "Password123!"},
+            {"full_name": "Auth Learner", "email": raw_email, "password": "Password123!"},
         )
-        self.assertEqual(status, 409)
+        self.assertEqual(st, 201)
+        assert isinstance(created, dict)
+        self.assertEqual(created["email"], norm_email)
+        pw_user_id = int(created["id"])  # type: ignore[arg-type]
 
-        with self.direct_engine.connect() as connection:
-            connection.execute(text(f'SET search_path TO "{self.schema}"'))
-            password_hash = connection.execute(
-                text("SELECT password_hash FROM users WHERE id = :user_id"),
-                {"user_id": user_id},
+        # Session cookie works on /auth/me immediately after signup.
+        st, me_cookie = pw_client.request("GET", "/auth/me")
+        self.assertEqual(st, 200)
+        assert isinstance(me_cookie, dict)
+        self.assertEqual(int(me_cookie["id"]), pw_user_id)  # type: ignore[arg-type]
+
+        # Verify password_hash in DB is Argon2id (never plaintext).
+        with self.direct_engine.connect() as conn:
+            stored_hash = conn.execute(
+                text(f'SELECT password_hash FROM "{self.schema}".users WHERE id = :uid'),
+                {"uid": pw_user_id},
             ).scalar_one()
-        self.assertNotEqual(password_hash, "Password123!")
-        self.assertTrue(str(password_hash).startswith("pbkdf2_sha256$"))
+        self.assertTrue(str(stored_hash).startswith("$argon2id$"))
+
+        # Duplicate email registration (different casing/whitespace) is rejected with 409.
+        st, dup = anonymous.request(
+            "POST",
+            "/auth/signup",
+            {"full_name": "Dup User", "email": norm_email.upper(), "password": "Password123!"},
+        )
+        self.assertEqual(st, 409)
+        assert isinstance(dup, dict)
+        self.assertIn("already exists", str(dup["detail"]).lower())
+
+        # Invalid password rejected with 401; case-insensitive login succeeds with 200.
+        st, _ = anonymous.request(
+            "POST",
+            "/auth/login",
+            {"email": norm_email.upper(), "password": "WrongPassword!"},
+        )
+        self.assertEqual(st, 401)
+        login_client = ApiClient(self.base_url)
+        st, logged = login_client.request(
+            "POST",
+            "/auth/login",
+            {"email": f"  {norm_email.upper()} ", "password": "Password123!"},
+        )
+        self.assertEqual(st, 200)
+        assert isinstance(logged, dict)
+        self.assertEqual(int(logged["id"]), pw_user_id)  # type: ignore[arg-type]
+
+        internal = self._internal_client()
+
+        # Google OAuth with unverified email is rejected (403).
+        st, _ = internal.request(
+            "POST",
+            "/internal/auth/oauth/resolve",
+            {
+                "provider": "google",
+                "provider_account_id": "google-sub-pw-1",
+                "email": norm_email,
+                "email_verified": False,
+                "full_name": "Auth Learner",
+            },
+        )
+        self.assertEqual(st, 403)
+
+        # Google OAuth sharing the same email as an email/password account MUST NOT silently link (409).
+        st, conflict = internal.request(
+            "POST",
+            "/internal/auth/oauth/resolve",
+            {
+                "provider": "google",
+                "provider_account_id": "google-sub-pw-1",
+                "email": norm_email,
+                "email_verified": True,
+                "full_name": "Auth Learner",
+            },
+        )
+        self.assertEqual(st, 409)
+        assert isinstance(conflict, dict)
+        self.assertIn("password", str(conflict["detail"]).lower())
+
+        # Explicit linking rejects mismatched Google email (409), succeeds when email matches.
+        st, _ = internal.request(
+            "POST",
+            "/internal/auth/oauth/link",
+            {
+                "user_id": pw_user_id,
+                "provider": "google",
+                "provider_account_id": "google-sub-pw-1",
+                "email": "someone.else@example.com",
+                "email_verified": True,
+            },
+        )
+        self.assertEqual(st, 409)
+        st, linked = internal.request(
+            "POST",
+            "/internal/auth/oauth/link",
+            {
+                "user_id": pw_user_id,
+                "provider": "google",
+                "provider_account_id": "google-sub-pw-1",
+                "email": norm_email,
+                "email_verified": True,
+            },
+        )
+        self.assertEqual(st, 200)
+        assert isinstance(linked, dict)
+        self.assertEqual(int(linked["id"]), pw_user_id)  # type: ignore[arg-type]
+
+        # After explicit linking, Google OAuth resolves to the same canonical user ID.
+        st, resolved_after_link = internal.request(
+            "POST",
+            "/internal/auth/oauth/resolve",
+            {
+                "provider": "google",
+                "provider_account_id": "google-sub-pw-1",
+                "email": norm_email,
+                "email_verified": True,
+                "full_name": "Auth Learner",
+            },
+        )
+        self.assertEqual(st, 200)
+        assert isinstance(resolved_after_link, dict)
+        self.assertEqual(int(resolved_after_link["id"]), pw_user_id)  # type: ignore[arg-type]
+
+        # Google-first signup creates OAuth-only account; password signup/login conflicts (409) until password added.
+        google_email = f"google.only.{time.time_ns()}@example.com"
+        st, g_created = internal.request(
+            "POST",
+            "/internal/auth/oauth/resolve",
+            {
+                "provider": "google",
+                "provider_account_id": f"google-sub-{time.time_ns()}",
+                "email": google_email,
+                "email_verified": True,
+                "full_name": "Google Learner",
+                "client_ip": "198.51.100.77",
+            },
+        )
+        self.assertEqual(st, 200)
+        assert isinstance(g_created, dict)
+        g_user_id = int(g_created["id"])  # type: ignore[arg-type]
+
+        st, _ = anonymous.request(
+            "POST",
+            "/auth/signup",
+            {"full_name": "Google Learner", "email": google_email, "password": "Password123!"},
+        )
+        self.assertEqual(st, 409)
+        st, _ = anonymous.request(
+            "POST",
+            "/auth/login",
+            {"email": google_email, "password": "Password123!"},
+        )
+        self.assertEqual(st, 409)
+
+        # Google-only user explicitly adds a password via authenticated /auth/password.
+        g_authed = ApiClient(self.base_url, bearer_token=sign_backend_token(str(g_user_id), expires_in=300))
+        st, methods_before = g_authed.request("GET", "/auth/methods")
+        self.assertEqual(st, 200)
+        assert isinstance(methods_before, dict)
+        self.assertFalse(methods_before["has_password"])
+        self.assertEqual(methods_before["providers"], ["google"])
+
+        st, methods_after = g_authed.request(
+            "POST",
+            "/auth/password",
+            {"new_password": "AddedPassword123!"},
+        )
+        self.assertEqual(st, 200)
+        assert isinstance(methods_after, dict)
+        self.assertTrue(methods_after["has_password"])
+
+        # Now Google user can log in with email + password too, and changing password requires current_password.
+        st, _ = anonymous.request(
+            "POST",
+            "/auth/login",
+            {"email": google_email, "password": "AddedPassword123!"},
+        )
+        self.assertEqual(st, 200)
+        st, _ = g_authed.request(
+            "POST",
+            "/auth/password",
+            {"current_password": "WrongCurrent123!", "new_password": "NewPassword456!"},
+        )
+        self.assertEqual(st, 401)
+
+        # Rate-limit check on login email attempts (8 per email -> 9th returns 429).
+        rl_email = f"ratelimit.{time.time_ns()}@example.com"
+        for i in range(8):
+            st, _ = internal.request(
+                "POST",
+                "/internal/auth/credentials/verify",
+                {"email": rl_email, "password": "WrongPassword!", "client_ip": f"198.51.101.{i + 1}"},
+            )
+            self.assertEqual(st, 401)
+        st, limited = internal.request(
+            "POST",
+            "/internal/auth/credentials/verify",
+            {"email": rl_email, "password": "WrongPassword!", "client_ip": "198.51.101.99"},
+        )
+        self.assertEqual(st, 429)
+        assert isinstance(limited, dict)
+        self.assertEqual(limited.get("code"), "rate_limit_exceeded")
+
+        # Onboarding + profile persistence for pw_client (using JWT)
+        owner = ApiClient(self.base_url, bearer_token=sign_backend_token(str(pw_user_id), expires_in=300))
+        st, me_before = owner.request("GET", "/auth/me")
+        self.assertEqual(st, 200)
+        assert isinstance(me_before, dict)
+        self.assertFalse(me_before["onboarding_completed"])
 
         status, profile = owner.request(
-            "PATCH", "/users/me/profile", {"bio": "PostgreSQL profile survives login."}
+            "PATCH",
+            "/users/me/profile",
+            {"bio": "PostgreSQL profile survives login.", "complete_onboarding": True},
         )
         self.assertEqual(status, 200)
         assert isinstance(profile, dict)
         self.assertEqual(profile["bio"], "PostgreSQL profile survives login.")
+        self.assertTrue(profile["onboarding_completed"])
 
-        status, _ = owner.request("POST", "/auth/logout", {})
-        self.assertEqual(status, 204)
-        status, _ = owner.request("GET", "/auth/me")
-        self.assertEqual(status, 401)
+        # Forged / invalid Bearer token rejected with 401.
+        forged = ApiClient(self.base_url, bearer_token="invalid.jwt.token")
+        st, _ = forged.request("GET", "/auth/me")
+        self.assertEqual(st, 401)
 
-        signed_in = ApiClient(self.base_url)
-        status, _ = signed_in.request(
-            "POST", "/auth/login", {"email": email, "password": "Password123!"}
+        # Returning Google user resolves same user with onboarding_completed=True.
+        st, returning = internal.request(
+            "POST",
+            "/internal/auth/oauth/resolve",
+            {
+                "provider": "google",
+                "provider_account_id": "google-sub-pw-1",
+                "email": norm_email,
+                "email_verified": True,
+                "full_name": "Auth Learner",
+            },
         )
-        self.assertEqual(status, 200)
-        status, restored = signed_in.request("GET", "/users/me/profile")
-        self.assertEqual(status, 200)
-        assert isinstance(restored, dict)
-        self.assertEqual(restored["bio"], "PostgreSQL profile survives login.")
-
-        wrong_password = ApiClient(self.base_url)
-        status, _ = wrong_password.request(
-            "POST", "/auth/login", {"email": email, "password": "not-the-password"}
-        )
-        self.assertEqual(status, 401)
+        self.assertEqual(st, 200)
+        assert isinstance(returning, dict)
+        self.assertEqual(int(returning["id"]), pw_user_id)  # type: ignore[arg-type]
+        self.assertTrue(returning["onboarding_completed"])
 
     def test_versioned_health_and_assistant_configuration_errors(self) -> None:
         anonymous = ApiClient(self.base_url)
@@ -447,12 +704,10 @@ class LetspeakApiTests(unittest.TestCase):
         async def ws_flow() -> None:
             async with (
                 websockets.connect(
-                    f"{self.ws_base}/ws/rooms/{public_id}",
-                    additional_headers={"Cookie": u1.cookie_header()},
+                    f"{self.ws_base}/ws/rooms/{public_id}?token={u1.bearer_token}",
                 ) as ws1,
                 websockets.connect(
-                    f"{self.ws_base}/ws/rooms/{public_id}",
-                    additional_headers={"Cookie": u2.cookie_header()},
+                    f"{self.ws_base}/ws/rooms/{public_id}?token={u2.bearer_token}",
                 ) as ws2,
             ):
                 # Drain initial snapshots/peer_joined
@@ -630,12 +885,10 @@ class LetspeakApiTests(unittest.TestCase):
         async def block_active_call() -> None:
             async with (
                 websockets.connect(
-                    f"{self.ws_base}/ws/matches/{match_again_id}",
-                    additional_headers={"Cookie": u1.cookie_header()},
+                    f"{self.ws_base}/ws/matches/{match_again_id}?token={u1.bearer_token}",
                 ) as ws1,
                 websockets.connect(
-                    f"{self.ws_base}/ws/matches/{match_again_id}",
-                    additional_headers={"Cookie": u2.cookie_header()},
+                    f"{self.ws_base}/ws/matches/{match_again_id}?token={u2.bearer_token}",
                 ) as ws2,
             ):
 
@@ -666,6 +919,45 @@ class LetspeakApiTests(unittest.TestCase):
             self.assertEqual(st, 200)
             assert isinstance(history, dict)
             self.assertEqual(history["total_sessions"], 2)
+
+    def test_distributed_rate_limits_on_endpoints(self) -> None:
+        ts = time.time_ns()
+        u1, _ = self._signup("Rate Limit One", f"rl1.{ts}@example.com")
+        u2, _ = self._signup("Rate Limit Two", f"rl2.{ts}@example.com")
+
+        # Room creation short limit is 5 per 10 minutes per user.
+        for i in range(5):
+            st, _ = u1.request("POST", "/rooms", {"name": f"Room {i}"})
+            self.assertEqual(st, 201)
+        st, limited = u1.request("POST", "/rooms", {"name": "Room 6"})
+        self.assertEqual(st, 429)
+        assert isinstance(limited, dict)
+        self.assertEqual(limited.get("code"), "rate_limit_exceeded")
+
+        # User 2 is completely isolated from User 1's rate limit.
+        st, r2 = u2.request("POST", "/rooms", {"name": "User 2 Room"})
+        self.assertEqual(st, 201)
+        assert isinstance(r2, dict)
+
+        # AI chat minute limit is configured to 3 per user and 4 per IP in test env.
+        seconds_into_minute = time.time() % 60
+        if seconds_into_minute > 35:
+            time.sleep(60 - seconds_into_minute + 0.5)
+        for i in range(3):
+            st, _ = u1.request("POST", "/api/v1/assistant/chat", {"message": f"Hello {i}"})
+            self.assertEqual(st, 503)
+        st, ai_limited = u1.request("POST", "/api/v1/assistant/chat", {"message": "Hello 4"})
+        self.assertEqual(st, 429)
+        assert isinstance(ai_limited, dict)
+        self.assertEqual(ai_limited.get("code"), "rate_limit_exceeded")
+
+        # User 2 from the same IP has 1 remaining IP slot (4th on IP), then hits per-IP 429.
+        st, _ = u2.request("POST", "/api/v1/assistant/chat", {"message": "User 2 first"})
+        self.assertEqual(st, 503)
+        st, ip_limited = u2.request("POST", "/api/v1/assistant/chat", {"message": "User 2 second"})
+        self.assertEqual(st, 429)
+        assert isinstance(ip_limited, dict)
+        self.assertEqual(ip_limited.get("code"), "rate_limit_exceeded")
 
 
 if __name__ == "__main__":

@@ -302,9 +302,8 @@ def start_matching(
 
 def get_matching_status(user: UserOut) -> MatchingStateOut:
     now = _now()
-    with immediate_transaction() as conn:
-        _expire_stale_tickets(conn, now)
-
+    conn = connect()
+    try:
         active_match = conn.execute(
             "SELECT * FROM speaking_matches"
             " WHERE status = 'active' AND (user_a_id = ? OR user_b_id = ?)",
@@ -324,26 +323,39 @@ def get_matching_status(user: UserOut) -> MatchingStateOut:
         if queue_row is None:
             return MatchingStateOut(status="idle")
 
-        try:
-            interests = json.loads(queue_row["interests_json"])
-        except json.JSONDecodeError:
-            interests = None
-        wheel_items = [RoomTopicOut(**item) for item in get_wheel_topics(interests, limit=8)]
-        topic_out = RoomTopicOut(
-            id=queue_row["selected_topic_id"],
-            label=queue_row["selected_topic_label"],
-            category=queue_row["selected_topic_category"],
-            prompt=queue_row["selected_topic_prompt"],
-            starter_tip="",
-        )
-        return MatchingStateOut(
-            status=queue_row["status"],
-            ticket_id=queue_row["ticket_id"],
-            wheel_topics=wheel_items,
-            selected_topic=topic_out,
-            expires_at=queue_row["expires_at"],
-            timeout_seconds=int(MATCH_QUEUE_TIMEOUT.total_seconds()),
-        )
+        needs_expiry = queue_row["status"] == "searching" and queue_row["expires_at"] <= now.isoformat()
+    finally:
+        conn.close()
+
+    if needs_expiry:
+        with immediate_transaction() as tx_conn:
+            _expire_stale_tickets(tx_conn, now)
+            queue_row = tx_conn.execute(
+                "SELECT * FROM matching_queue WHERE user_id = ?", (user.id,)
+            ).fetchone()
+            if queue_row is None:
+                return MatchingStateOut(status="idle")
+
+    try:
+        interests = json.loads(queue_row["interests_json"])
+    except json.JSONDecodeError:
+        interests = None
+    wheel_items = [RoomTopicOut(**item) for item in get_wheel_topics(interests, limit=8)]
+    topic_out = RoomTopicOut(
+        id=queue_row["selected_topic_id"],
+        label=queue_row["selected_topic_label"],
+        category=queue_row["selected_topic_category"],
+        prompt=queue_row["selected_topic_prompt"],
+        starter_tip="",
+    )
+    return MatchingStateOut(
+        status=queue_row["status"],
+        ticket_id=queue_row["ticket_id"],
+        wheel_topics=wheel_items,
+        selected_topic=topic_out,
+        expires_at=queue_row["expires_at"],
+        timeout_seconds=int(MATCH_QUEUE_TIMEOUT.total_seconds()),
+    )
 
 
 def cancel_matching(user: UserOut) -> None:

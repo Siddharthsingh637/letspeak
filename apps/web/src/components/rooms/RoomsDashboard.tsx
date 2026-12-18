@@ -1,11 +1,16 @@
 "use client";
 
+import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { ArrowRightIcon, CheckIcon, CopyIcon, UsersIcon } from "@/components/icons/AppIcons";
 import { listPracticeRooms, type RoomSummary } from "@/lib/api/rooms";
-import { CreateRoomDialog } from "./CreateRoomDialog";
+
+const CreateRoomDialog = dynamic(
+  () => import("./CreateRoomDialog").then((mod) => mod.CreateRoomDialog),
+  { ssr: false },
+);
 
 function extractInviteToken(input: string): string {
   const trimmed = input.trim();

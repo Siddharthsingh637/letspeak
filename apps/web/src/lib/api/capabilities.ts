@@ -16,7 +16,7 @@ export const BACKEND_CAPABILITIES = {
   aiFeedback: false,
   assistant: true,
   messages: false,
-  profileUpdate: false,
+  profileUpdate: true,
 } as const;
 
 export class ServiceUnavailableError extends Error {

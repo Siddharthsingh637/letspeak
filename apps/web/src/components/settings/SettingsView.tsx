@@ -1,9 +1,12 @@
 "use client";
 
+import { signIn } from "next-auth/react";
 import { useEffect, useState } from "react";
+import { validateConfirm, validatePassword } from "@/components/auth/validation";
 import { CheckIcon, LogoutIcon } from "@/components/icons/AppIcons";
 import { DURATION_OPTIONS, PROFICIENCY_LEVELS } from "@/lib/api/matching";
 import { TOPIC_CATEGORIES, type TopicCategory } from "@/lib/api/topics";
+import { fetchAuthMethods, updateAccountPassword, type AuthMethods } from "@/lib/auth";
 import { useDashboard } from "@/lib/hooks/useDashboardContext";
 import {
   AVATAR_COLORS,
@@ -21,9 +24,20 @@ const TABS: { id: SettingsTab; label: string }[] = [
   { id: "appearance", label: "Appearance" },
 ];
 
-export function SettingsView() {
-  const { user, preferences, replacePreferences, onLogout, loggingOut } = useDashboard();
-  const [activeTab, setActiveTab] = useState<SettingsTab>("profile");
+export function SettingsView({
+  googleEnabled = false,
+  initialTab = "profile",
+  initialLinkNotice,
+  initialLinkError,
+}: {
+  googleEnabled?: boolean;
+  initialTab?: SettingsTab;
+  initialLinkNotice?: string;
+  initialLinkError?: string;
+}) {
+  const { user, preferences, replacePreferences, saveProfileToServer, onLogout, loggingOut } =
+    useDashboard();
+  const [activeTab, setActiveTab] = useState<SettingsTab>(initialTab);
   const [draft, setDraft] = useState<UserPreferences>(preferences);
   const [fullNameInput, setFullNameInput] = useState(
     preferences.displayNameOverride || user?.full_name || "",
@@ -33,12 +47,114 @@ export function SettingsView() {
     bio?: string;
     interests?: string;
   }>({});
-  const [savedMessage, setSavedMessage] = useState<string | null>(null);
+  const [savedMessage, setSavedMessage] = useState<string | null>(initialLinkNotice ?? null);
+  const [saveError, setSaveError] = useState<string | null>(initialLinkError ?? null);
+  const [saving, setSaving] = useState(false);
+
+  const [authMethods, setAuthMethods] = useState<AuthMethods | null>(null);
+  const [authMethodsLoading, setAuthMethodsLoading] = useState(false);
+  const [currentPassword, setCurrentPassword] = useState("");
+  const [newPassword, setNewPassword] = useState("");
+  const [confirmNewPassword, setConfirmNewPassword] = useState("");
+  const [passwordStatus, setPasswordStatus] = useState<string | null>(null);
+  const [passwordError, setPasswordError] = useState<string | null>(null);
+  const [savingPassword, setSavingPassword] = useState(false);
+  const [linkingGoogle, setLinkingGoogle] = useState(false);
 
   useEffect(() => {
     setDraft(preferences);
     setFullNameInput(preferences.displayNameOverride || user?.full_name || "");
   }, [preferences, user?.full_name]);
+
+  useEffect(() => {
+    if (activeTab !== "account") return;
+    let active = true;
+    setAuthMethodsLoading(true);
+    fetchAuthMethods()
+      .then((methods) => {
+        if (active) setAuthMethods(methods);
+      })
+      .catch(() => {
+        // Keep UI usable even if transient fetch fails.
+      })
+      .finally(() => {
+        if (active) setAuthMethodsLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [activeTab]);
+
+  async function handleLinkGoogle() {
+    if (!googleEnabled || linkingGoogle) return;
+    setPasswordError(null);
+    setPasswordStatus(null);
+    setSaveError(null);
+    setLinkingGoogle(true);
+    try {
+      const intentRes = await fetch("/api/auth/link/google", {
+        method: "POST",
+        credentials: "include",
+      });
+      const intentData = (await intentRes.json().catch(() => null)) as { detail?: unknown } | null;
+      if (!intentRes.ok) {
+        setSaveError(
+          intentData && typeof intentData.detail === "string"
+            ? intentData.detail
+            : "Could not start Google account linking.",
+        );
+        setLinkingGoogle(false);
+        return;
+      }
+      await signIn("google", { redirectTo: "/dashboard/settings?tab=account&linked=google" });
+    } catch {
+      setSaveError("Could not start Google account linking. Please try again.");
+      setLinkingGoogle(false);
+    }
+  }
+
+  async function handlePasswordSave() {
+    setPasswordError(null);
+    setPasswordStatus(null);
+    const hasPassword = Boolean(authMethods?.has_password);
+    if (hasPassword && !currentPassword) {
+      setPasswordError("Please enter your current password.");
+      return;
+    }
+    const nextErr = validatePassword(newPassword, authMethods?.email ?? user?.email);
+    if (nextErr) {
+      setPasswordError(nextErr);
+      return;
+    }
+    const confirmErr = validateConfirm(newPassword, confirmNewPassword);
+    if (confirmErr) {
+      setPasswordError(confirmErr);
+      return;
+    }
+
+    setSavingPassword(true);
+    try {
+      const updated = await updateAccountPassword({
+        ...(hasPassword ? { current_password: currentPassword } : {}),
+        new_password: newPassword,
+      });
+      setAuthMethods(updated);
+      setCurrentPassword("");
+      setNewPassword("");
+      setConfirmNewPassword("");
+      setPasswordStatus(
+        hasPassword
+          ? "Your password has been updated."
+          : "Password added. You can now sign in with email and password as well.",
+      );
+    } catch (err) {
+      setPasswordError(
+        err instanceof Error ? err.message : "Could not update password right now.",
+      );
+    } finally {
+      setSavingPassword(false);
+    }
+  }
 
   function toggleInterest(category: TopicCategory) {
     setSavedMessage(null);
@@ -63,9 +179,10 @@ export function SettingsView() {
     }));
   }
 
-  function handleSave(e: React.FormEvent) {
+  async function handleSave(e: React.FormEvent) {
     e.preventDefault();
     setSavedMessage(null);
+    setSaveError(null);
 
     const trimmedName = fullNameInput.trim();
     const trimmedBio = draft.bio.trim();
@@ -90,13 +207,24 @@ export function SettingsView() {
 
     const updated: UserPreferences = {
       ...draft,
-      displayNameOverride: trimmedName === user?.full_name ? "" : trimmedName,
+      displayNameOverride: "",
       bio: trimmedBio,
     };
-    replacePreferences(updated);
-    setSavedMessage(
-      "Settings saved to this browser. Account-wide sync will activate once profile endpoints are connected.",
-    );
+    setSaving(true);
+    try {
+      await saveProfileToServer({
+        ...updated,
+        fullName: trimmedName,
+      });
+      replacePreferences(updated);
+      setSavedMessage("Your profile and learning preferences have been saved.");
+    } catch (err) {
+      setSaveError(
+        err instanceof Error ? err.message : "Could not save settings right now. Please try again.",
+      );
+    } finally {
+      setSaving(false);
+    }
   }
 
   const initials = (fullNameInput || user?.full_name || "?")
@@ -135,7 +263,12 @@ export function SettingsView() {
           ))}
         </nav>
 
-        <form className="ls-settings-form" onSubmit={handleSave} noValidate>
+        <form className="ls-settings-form" onSubmit={(e) => void handleSave(e)} noValidate>
+          {saveError ? (
+            <p className="ls-inline-alert" role="alert">
+              {saveError}
+            </p>
+          ) : null}
           {savedMessage ? (
             <div className="ls-inline-success" role="status">
               <CheckIcon width={16} height={16} />
@@ -340,11 +473,125 @@ export function SettingsView() {
               <h2>Account</h2>
 
               <div className="ls-account-block">
-                <h3>Password &amp; security</h3>
+                <h3>Sign-in methods &amp; account linking</h3>
                 <p className="ls-field-hint">
-                  Signed in via httpOnly session cookie. Self-service password changes
-                  are not yet available on the FastAPI auth router.
+                  Google and email/password accounts are never linked silently. Connect or
+                  update your sign-in methods explicitly here.
                 </p>
+
+                {authMethodsLoading ? (
+                  <p className="ls-field-hint">Loading sign-in methods…</p>
+                ) : (
+                  <>
+                    <div className="ls-field">
+                      <span className="ls-field-label">Google sign-in</span>
+                      {authMethods?.providers.includes("google") ? (
+                        <p className="ls-field-hint">Connected to Google ({authMethods.email}).</p>
+                      ) : (
+                        <>
+                          <p className="ls-field-hint">
+                            Not linked yet. Link the Google account matching{" "}
+                            <strong>{authMethods?.email ?? user?.email}</strong>.
+                          </p>
+                          <button
+                            type="button"
+                            className="ls-btn ls-btn-ghost ls-btn-sm"
+                            disabled={!googleEnabled || linkingGoogle}
+                            onClick={() => void handleLinkGoogle()}
+                          >
+                            {linkingGoogle
+                              ? "Connecting to Google…"
+                              : googleEnabled
+                                ? "Link Google account"
+                                : "Google OAuth not configured on server"}
+                          </button>
+                        </>
+                      )}
+                    </div>
+
+                    <div className="ls-field">
+                      <span className="ls-field-label">
+                        {authMethods?.has_password ? "Change password" : "Add a password"}
+                      </span>
+                      <p className="ls-field-hint">
+                        {authMethods?.has_password
+                          ? "Email and password sign-in is active for this account."
+                          : "Add a password if you also want to sign in with your email and password."}
+                      </p>
+
+                      {passwordError ? (
+                        <p className="ls-inline-alert" role="alert">
+                          {passwordError}
+                        </p>
+                      ) : null}
+                      {passwordStatus ? (
+                        <div className="ls-inline-success" role="status">
+                          <CheckIcon width={16} height={16} />
+                          <span>{passwordStatus}</span>
+                        </div>
+                      ) : null}
+
+                      {authMethods?.has_password ? (
+                        <div className="ls-field">
+                          <label htmlFor="settings-current-password" className="ls-field-label">
+                            Current password
+                          </label>
+                          <input
+                            id="settings-current-password"
+                            type="password"
+                            className="ls-text-input"
+                            autoComplete="current-password"
+                            value={currentPassword}
+                            onChange={(e) => setCurrentPassword(e.target.value)}
+                          />
+                        </div>
+                      ) : null}
+
+                      <div className="ls-field">
+                        <label htmlFor="settings-new-password" className="ls-field-label">
+                          New password
+                        </label>
+                        <input
+                          id="settings-new-password"
+                          type="password"
+                          className="ls-text-input"
+                          autoComplete="new-password"
+                          placeholder="At least 8 characters"
+                          value={newPassword}
+                          onChange={(e) => setNewPassword(e.target.value)}
+                        />
+                      </div>
+
+                      <div className="ls-field">
+                        <label htmlFor="settings-confirm-password" className="ls-field-label">
+                          Confirm new password
+                        </label>
+                        <input
+                          id="settings-confirm-password"
+                          type="password"
+                          className="ls-text-input"
+                          autoComplete="new-password"
+                          value={confirmNewPassword}
+                          onChange={(e) => setConfirmNewPassword(e.target.value)}
+                        />
+                      </div>
+
+                      <button
+                        type="button"
+                        className="ls-btn ls-btn-ghost ls-btn-sm"
+                        disabled={savingPassword}
+                        onClick={() => void handlePasswordSave()}
+                      >
+                        {savingPassword
+                          ? "Saving password…"
+                          : authMethods?.has_password
+                            ? "Update password"
+                            : "Set password"}
+                      </button>
+                    </div>
+                  </>
+                )}
+
                 <button
                   type="button"
                   className="ls-btn ls-btn-ghost ls-btn-sm"
@@ -513,8 +760,8 @@ export function SettingsView() {
           ) : null}
 
           <div className="ls-settings-footer">
-            <button type="submit" className="ls-btn ls-btn-primary">
-              Save changes
+            <button type="submit" className="ls-btn ls-btn-primary" disabled={saving}>
+              {saving ? "Saving…" : "Save changes"}
             </button>
           </div>
         </form>

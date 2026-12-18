@@ -367,19 +367,6 @@
   max-width: 160px;
 }
 
-.ls-brand .brand-mark {
-  border-color: var(--ls-line);
-}
-
-.ls-app[data-theme="paper"] .ls-brand .brand-mark {
-  border-color: rgba(20, 26, 21, 0.35);
-}
-
-.ls-brand-word {
-  line-height: 1;
-  white-space: nowrap;
-}
-
 .ls-mobile-close {
   display: none;
 }

@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { WS_BASE_URL } from "@/lib/api/client";
+import { fetchWsToken } from "@/lib/auth";
 
 export type RemotePeerMedia = {
   audio_enabled: boolean;
@@ -236,10 +237,24 @@ export function useWebRTC({
     const pcsMap = pcsRef.current;
     const offerMap = makingOfferRef.current;
 
-    function connectWs() {
+    async function connectWs() {
       if (closedByCleanup) return;
       setConnectionState((prev) => (prev === "connected" ? "reconnecting" : "connecting"));
-      const ws = new WebSocket(`${WS_BASE_URL}${wsPath}`);
+      let wsToken: string;
+      try {
+        wsToken = await fetchWsToken();
+      } catch {
+        if (!closedByCleanup) {
+          setConnectionState("reconnecting");
+          reconnectTimer = setTimeout(() => void connectWs(), 2000);
+        }
+        return;
+      }
+      if (closedByCleanup) return;
+      const separator = wsPath.includes("?") ? "&" : "?";
+      const ws = new WebSocket(
+        `${WS_BASE_URL}${wsPath}${separator}token=${encodeURIComponent(wsToken)}`,
+      );
       wsRef.current = ws;
 
       ws.onopen = () => {
@@ -408,11 +423,11 @@ export function useWebRTC({
           return;
         }
         setConnectionState("reconnecting");
-        reconnectTimer = setTimeout(connectWs, 1800);
+        reconnectTimer = setTimeout(() => void connectWs(), 1800);
       };
     }
 
-    connectWs();
+    void connectWs();
 
     return () => {
       closedByCleanup = true;

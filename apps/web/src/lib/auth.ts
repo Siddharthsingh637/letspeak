@@ -1,22 +1,19 @@
-/** Cookie-session auth client. Tokens remain in the browser's httpOnly cookie. */
+/** Session & Auth.js client helpers. Backend API calls use server-minted short-lived JWTs. */
 
+import { signOut } from "next-auth/react";
 import { ApiError, apiRequest } from "@/lib/api/client";
 
 export type AuthUser = {
   id: number;
   full_name: string;
   email: string;
+  onboarding_completed: boolean;
 };
 
-export type SignupInput = {
-  full_name: string;
+export type AuthMethods = {
   email: string;
-  password: string;
-};
-
-export type LoginInput = {
-  email: string;
-  password: string;
+  has_password: boolean;
+  providers: string[];
 };
 
 export class AuthError extends Error {
@@ -31,54 +28,64 @@ export class AuthError extends Error {
   }
 }
 
-export function friendlyValidationMessage(field: string, fallback: string): string {
-  if (field === "password") return "Use at least 8 characters.";
-  if (field === "email") return "Enter a valid email address.";
-  if (field === "full_name") return "Please enter your full name.";
-  return fallback;
-}
-
-async function request<T>(path: string, init: RequestInit): Promise<T> {
+export async function fetchMe(): Promise<AuthUser> {
   try {
-    return await apiRequest<T>(path, init);
+    return await apiRequest<AuthUser>("/auth/me", { method: "GET" });
   } catch (error) {
     if (error instanceof ApiError) {
-      const fieldErrors = Object.fromEntries(
-        Object.entries(error.fieldErrors).map(([field, message]) => [
-          field,
-          friendlyValidationMessage(field, message),
-        ]),
-      );
-      throw new AuthError(
-        error.status,
-        error.status === 422
-          ? "Please check the highlighted fields and try again."
-          : error.message,
-        fieldErrors,
-      );
+      throw new AuthError(error.status, error.message, error.fieldErrors);
     }
-    throw new AuthError(0, "Cannot reach the Let'sSpeak server right now. Please try again.");
+    throw new AuthError(0, "Cannot reach the letspeak server right now. Please try again.");
   }
 }
 
-export function signup(input: SignupInput): Promise<AuthUser> {
-  return request<AuthUser>("/auth/signup", {
-    method: "POST",
-    body: JSON.stringify(input),
+export async function fetchWsToken(): Promise<string> {
+  const res = await fetch("/api/auth/ws-token", {
+    method: "GET",
+    credentials: "include",
+    cache: "no-store",
   });
+  if (!res.ok) {
+    throw new AuthError(res.status, "Could not obtain a real-time session token.");
+  }
+  const data = (await res.json()) as { token?: unknown };
+  if (typeof data.token !== "string" || !data.token) {
+    throw new AuthError(500, "Invalid real-time session token response.");
+  }
+  return data.token;
 }
 
-export function login(input: LoginInput): Promise<AuthUser> {
-  return request<AuthUser>("/auth/login", {
-    method: "POST",
-    body: JSON.stringify(input),
-  });
+export async function fetchAuthMethods(): Promise<AuthMethods> {
+  try {
+    return await apiRequest<AuthMethods>("/auth/methods", { method: "GET" });
+  } catch (error) {
+    if (error instanceof ApiError) {
+      throw new AuthError(error.status, error.message, error.fieldErrors);
+    }
+    throw new AuthError(0, "Cannot reach the letspeak server right now. Please try again.");
+  }
 }
 
-export function fetchMe(): Promise<AuthUser> {
-  return request<AuthUser>("/auth/me", { method: "GET" });
+export async function updateAccountPassword(payload: {
+  current_password?: string;
+  new_password: string;
+}): Promise<AuthMethods> {
+  try {
+    return await apiRequest<AuthMethods>("/auth/password", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+  } catch (error) {
+    if (error instanceof ApiError) {
+      throw new AuthError(error.status, error.message, error.fieldErrors);
+    }
+    throw new AuthError(0, "Cannot reach the letspeak server right now. Please try again.");
+  }
 }
 
 export async function logout(): Promise<void> {
-  await request<unknown>("/auth/logout", { method: "POST" });
+  await Promise.allSettled([
+    apiRequest<unknown>("/auth/logout", { method: "POST" }),
+    signOut({ redirect: false }),
+  ]);
 }

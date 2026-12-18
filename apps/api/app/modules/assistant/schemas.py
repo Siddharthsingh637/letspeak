@@ -48,3 +48,11 @@ class ChatResponse(BaseModel):
 
 class AssistantStatus(BaseModel):
     configured: bool
+
+
+class AssistantUsageOut(BaseModel):
+    requests_today: int
+    daily_request_limit: int
+    tokens_today: int
+    daily_token_limit: int
+    max_concurrent_requests: int

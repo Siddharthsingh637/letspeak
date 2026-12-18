@@ -5,7 +5,7 @@ from datetime import UTC, datetime
 from fastapi import HTTPException
 
 from app.core.security import UserOut
-from app.db import DatabaseSession, immediate_transaction
+from app.db import DatabaseSession, connect, immediate_transaction
 from app.modules.users.schemas import (
     UserProfileOut,
     UserProfilePatch,
@@ -31,9 +31,9 @@ def _ensure_profile(conn: DatabaseSession, user_id: int, now: str) -> None:
         )
 
 
-def _load_profile(conn: DatabaseSession, user_id: int) -> UserProfileOut:
+def _load_profile(conn: DatabaseSession, user_id: int) -> UserProfileOut | None:
     row = conn.execute(
-        "SELECT u.full_name, u.email, p.bio, p.proficiency,"
+        "SELECT u.full_name, u.email, u.onboarding_completed, p.bio, p.proficiency,"
         " p.preferred_duration_minutes, p.notify_session_reminders,"
         " p.notify_partner_messages, p.notify_weekly_summary, p.show_online,"
         " p.share_proficiency"
@@ -41,7 +41,7 @@ def _load_profile(conn: DatabaseSession, user_id: int) -> UserProfileOut:
         (user_id,),
     ).fetchone()
     if row is None:
-        raise HTTPException(status_code=404, detail="User account not found.")
+        return None
     interests = conn.execute(
         "SELECT category FROM user_interests WHERE user_id = ? ORDER BY position",
         (user_id,),
@@ -62,14 +62,26 @@ def _load_profile(conn: DatabaseSession, user_id: int) -> UserProfileOut:
         notify_weekly_summary=bool(row["notify_weekly_summary"]),
         privacy_show_online_status=bool(row["show_online"]),
         privacy_share_proficiency=bool(row["share_proficiency"]),
+        onboarding_completed=bool(row["onboarding_completed"]),
     )
 
 
 def get_profile(user: UserOut) -> UserProfileOut:
+    conn = connect()
+    try:
+        existing = _load_profile(conn, user.id)
+        if existing is not None:
+            return existing
+    finally:
+        conn.close()
+
     now = datetime.now(UTC).isoformat()
-    with immediate_transaction() as conn:
-        _ensure_profile(conn, user.id, now)
-        return _load_profile(conn, user.id)
+    with immediate_transaction() as tx_conn:
+        _ensure_profile(tx_conn, user.id, now)
+        loaded = _load_profile(tx_conn, user.id)
+        if loaded is None:
+            raise HTTPException(status_code=404, detail="User account not found.")
+        return loaded
 
 
 def update_profile(user: UserOut, patch: UserProfilePatch) -> UserProfileOut:
@@ -89,8 +101,13 @@ def update_profile(user: UserOut, patch: UserProfilePatch) -> UserProfileOut:
         _ensure_profile(conn, user.id, now)
         if "full_name" in updates:
             conn.execute(
-                "UPDATE users SET full_name = ? WHERE id = ?",
-                (updates["full_name"], user.id),
+                "UPDATE users SET full_name = ?, updated_at = ? WHERE id = ?",
+                (updates["full_name"], now, user.id),
+            )
+        if updates.get("complete_onboarding") is True:
+            conn.execute(
+                "UPDATE users SET onboarding_completed = TRUE, updated_at = ? WHERE id = ?",
+                (now, user.id),
             )
 
         profile_updates = {
@@ -131,4 +148,7 @@ def update_profile(user: UserOut, patch: UserProfilePatch) -> UserProfileOut:
                 "UPDATE user_profiles SET updated_at = ? WHERE user_id = ?",
                 (now, user.id),
             )
-        return _load_profile(conn, user.id)
+        loaded = _load_profile(conn, user.id)
+        if loaded is None:
+            raise HTTPException(status_code=404, detail="User account not found.")
+        return loaded

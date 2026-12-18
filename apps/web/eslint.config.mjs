@@ -8,5 +8,5 @@ export default defineConfig([
   // public/** holds the byte-verified Kage assets copied from
   // @designcodeio/threeui (including three.min.js) — third-party files that
   // must not be linted or modified.
-  globalIgnores([".next/**", "out/**", "build/**", "next-env.d.ts", "public/**"]),
+  globalIgnores([".next/**", ".next*/**", "out/**", "build/**", "next-env.d.ts", "public/**"]),
 ]);

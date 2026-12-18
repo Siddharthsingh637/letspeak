@@ -542,3 +542,358 @@ Remaining issues:
 - Backend FastAPI server and Prisma Postgres database remain unconfigured locally (`apps/api/.env` missing), so authenticated data and WebSocket matching against the live Python API were not exercised without the local proxy stub.
 - Pre-existing unused files `apps/web/src/components/Experience.tsx` (commented out in `page.tsx`) and `apps/web/src/components/DashboardClient.tsx` (unused by `/dashboard`) were left untouched outside scope.
 
+2026-12-12
+Task: Fix Vercel FastAPI deployment missing Python dependencies (ModuleNotFoundError: No module named 'fastapi')
+Status: TESTED (local import, config, Ruff, mypy, and unit checks; live Vercel redeploy pending push)
+Files created: apps/api/vercel.json
+Files modified: apps/api/requirements.txt; progress.md
+Implementation details: Audited apps/api deployment files. Found that /var/task/app/main.py confirms Root Directory=apps/api, where apps/api/package.json (with Turborepo script "build": "uv run python -m compileall -q app") coexists with pyproject.toml, uv.lock, and requirements.txt without a vercel.json. Added apps/api/vercel.json explicitly configuring @vercel/python for app/main.py and routing /(.*) to app/main.py so Vercel invokes the Python builder instead of package.json build scripts. Regenerated apps/api/requirements.txt cleanly from uv.lock (UTF-8, LF, runtime-only without dev tools mypy/ruff/librt, including greenlet with platform markers). Verified all app.* imports use apps/api as working directory.
+Commands executed: uv export --frozen --no-dev --no-hashes --no-emit-project --no-header --no-annotate --format requirements-txt -o requirements.txt; app.main import & vercel.json/requirements.txt validation; ruff check .; mypy app; python -m unittest discover -s tests -v.
+Tests performed: Import check (15 routes), JSON & UTF-8/LF check, Ruff, strict mypy (32 files), and 12 unit tests (1 DB E2E test suite skipped without LETSPEAK_RUN_DB_TESTS=1).
+Test results: All local checks passed.
+Bugs discovered: Missing apps/api/vercel.json caused package.json build script interference; apps/api/requirements.txt previously included dev-only packages and lacked greenlet.
+Bugs fixed: Added apps/api/vercel.json and exported clean runtime-only apps/api/requirements.txt.
+CodeRabbit findings: CodeRabbit CLI unavailable in this environment; manual diff/config review completed.
+Remaining issues: Requires push and Vercel redeploy (with cleared build cache if cached) to verify live runtime on letspeak-ztwj; also ensure Vercel environment variables (APP_ENV=production, DEBUG=false, LETSPEAK_COOKIE_SECURE=1, LETSPEAK_CORS_ORIGINS, LETSPEAK_DATABASE_URL, AI_*) and migrated Prisma Postgres schema are in place.
+Next development step: Commit and push apps/api/vercel.json and apps/api/requirements.txt, then redeploy letspeak-ztwj on Vercel.
+
+---
+
+## 2026-12-15
+Task: Production Readiness, API Security, Rate Limiting, Performance, SEO, Error Pages & Passwordless Authentication (Resend + Google + Auth.js + FastAPI Integration)
+Status: TESTED (unit, PostgreSQL E2E, browser E2E with mock Resend, Google OAuth initiation, SEO/404, Core Web Vitals, static/build checks passed; live Resend email delivery & live Google OAuth callback remain blocked until external credentials `AUTH_RESEND_KEY`, `AUTH_EMAIL_FROM`, `AUTH_GOOGLE_ID`, `AUTH_GOOGLE_SECRET` are provided)
+
+Files created:
+- `apps/api/alembic/versions/a4c9e2d1b708_add_auth_rate_limit_and_ai_usage_tables.py`
+- `apps/api/app/core/rate_limit.py`
+- `apps/api/app/modules/assistant/usage.py`
+- `apps/api/tests/test_security_rate_limit.py`
+- `apps/web/src/auth.config.ts`
+- `apps/web/src/auth.ts`
+- `apps/web/src/middleware.ts`
+- `apps/web/src/app/api/auth/[...nextauth]/route.ts`
+- `apps/web/src/app/api/auth/ws-token/route.ts`
+- `apps/web/src/app/not-found.tsx`
+- `apps/web/src/app/error.tsx`
+- `apps/web/src/app/global-error.tsx`
+- `apps/web/src/app/dashboard/error.tsx`
+- `apps/web/src/app/onboarding/page.tsx`
+- `apps/web/src/app/robots.ts`
+- `apps/web/src/app/sitemap.ts`
+- `apps/web/src/components/NotFoundActions.tsx`
+- `apps/web/src/components/auth/AuthSessionProvider.tsx`
+- `apps/web/src/components/auth/PasswordlessAuthForm.tsx`
+- `apps/web/src/components/onboarding/OnboardingFlow.tsx`
+- `apps/web/src/lib/api/profile.ts`
+- `apps/web/src/lib/seo.ts`
+- `apps/web/src/lib/server/auth-adapter.ts`
+- `apps/web/src/lib/server/backend-token.ts`
+- `apps/web/src/lib/server/resend-email.ts`
+- `docs/security/rate-limiting.md`
+- `docs/security/authentication-architecture.md`
+- `docs/performance/performance-audit.md`
+- `docs/setup/authentication-setup.md`
+
+Files modified:
+- `.env.example`
+- `apps/api/.env.example`
+- `apps/web/.env.example`
+- `apps/web/package.json`
+- `pnpm-lock.yaml`
+- `apps/web/eslint.config.mjs`
+- `apps/api/app/auth.py`
+- `apps/api/app/core/config.py`
+- `apps/api/app/core/security.py`
+- `apps/api/app/db.py`
+- `apps/api/app/main.py`
+- `apps/api/app/models.py`
+- `apps/api/app/postgres.py`
+- `apps/api/app/modules/assistant/provider.py`
+- `apps/api/app/modules/assistant/router.py`
+- `apps/api/app/modules/assistant/service.py`
+- `apps/api/app/modules/users/router.py`
+- `apps/api/app/modules/users/schemas.py`
+- `apps/api/app/modules/users/service.py`
+- `apps/api/app/routers/matching.py`
+- `apps/api/app/routers/rooms.py`
+- `apps/api/app/routers/sessions.py`
+- `apps/api/app/routers/topics.py`
+- `apps/api/app/services/matching_service.py`
+- `apps/api/tests/test_api_e2e.py`
+- `apps/web/src/app/api/proxy/[...path]/route.ts`
+- `apps/web/src/app/dashboard/layout.tsx`
+- `apps/web/src/app/globals.css`
+- `apps/web/src/app/layout.tsx`
+- `apps/web/src/app/login/page.tsx`
+- `apps/web/src/app/page.tsx`
+- `apps/web/src/app/signup/page.tsx`
+- `apps/web/src/components/auth/LoginForm.tsx`
+- `apps/web/src/components/auth/SignupForm.tsx`
+- `apps/web/src/components/dashboard/DashboardShell.tsx`
+- `apps/web/src/components/rooms/MeetingWorkspace.tsx`
+- `apps/web/src/components/rooms/RoomsDashboard.tsx`
+- `apps/web/src/components/settings/SettingsView.tsx`
+- `apps/web/src/components/speak/SpeakMatchView.tsx`
+- `apps/web/src/lib/api/capabilities.ts`
+- `apps/web/src/lib/auth.ts`
+- `apps/web/src/lib/hooks/useDashboardContext.tsx`
+- `apps/web/src/lib/hooks/useWebRTC.ts`
+- `progress.md`
+
+Implementation details:
+- Distributed PostgreSQL rate limiting (`rate_limit_buckets`), AI concurrency leases (`ai_concurrency_leases`), and daily AI request/token quotas (`ai_usage_daily`) added via Alembic migration `a4c9e2d1b708` (applied cleanly to Prisma Postgres).
+- Trusted proxy IP extraction (`TRUST_PROXY_HEADERS`, `TRUSTED_PROXY_CIDRS`), consistent HTTP 429 JSON + rate-limit headers, and sanitized unhandled error handler added to FastAPI.
+- Replaced password-based signup/login with Auth.js v5 (`next-auth@5.0.0-beta.32`) using Resend magic links (15-min single-use SHA-256-hashed tokens, no Nodemailer) and Google OAuth (verified-email safe linking without duplicate user accounts).
+- Integrated Next.js Auth.js sessions with FastAPI using short-lived HS256 JWTs (`BACKEND_TOKEN_SIGNING_KEY`) attached by `/api/proxy/[...path]` and `/api/auth/ws-token`.
+- Added `/onboarding` first-login flow + wired `SettingsView` to `GET/PATCH /users/me/profile`.
+- Added custom `not-found.tsx`, `error.tsx`, `global-error.tsx`, `dashboard/error.tsx`, `sitemap.ts`, `robots.ts`, canonical URLs, and OpenGraph/noindex metadata.
+- Eliminated dashboard client-auth blocking waterfall (`DashboardLayout` server session -> `DashboardProvider`), eliminated `/login`/`/signup` client auth redirect CLS, code-split heavy WebRTC/dialog modules via `next/dynamic`, cached `/api/v1/health` status in `sessionStorage`, and removed unnecessary advisory locks on read-only backend endpoints. Also fixed `solo_sessions` PostgreSQL boolean binding in `sessions.py` and `LETSPEAK_DB_SCHEMA` pooled `search_path` handling in `postgres.py`.
+
+Commands & tests executed:
+- `alembic upgrade head` (applied `a4c9e2d1b708` cleanly)
+- `ruff check .`, `mypy app` (34 source files, 0 issues)
+- `LETSPEAK_RUN_DB_TESTS=1` full backend unittest suite (25 tests: 18 unit + 7 isolated PostgreSQL schema E2E tests — all passed)
+- `tsc --noEmit`, `eslint .`, `next build` (all 21 routes built)
+- Chrome CDP baseline & post-optimization measurements across all 11 routes (dashboard LCP improved from 524–640 ms to 48–100 ms; `/login`/`/signup` CLS 0.0243 -> 0; dashboard JS transfer 165.9 KB -> 143.9–148.2 KB)
+- Headless Chrome E2E verification: Resend magic link dispatch (mock Resend HTTP server), first-login `/onboarding` -> `/dashboard` -> FastAPI `/auth/me` & `/api/auth/ws-token` identity consistency -> replayed link rejection (`error=Verification`, `/api/proxy/auth/me` 401) -> returning user direct `/dashboard` -> Google OAuth initiation redirect (`accounts.google.com/o/oauth2/v2/auth`) -> `sitemap.xml`, `robots.txt`, and `404`.
+- CodeRabbit CLI: unavailable in this environment (`coderabbit not found`, `cr not found`); manual security and diff review performed.
+
+Remaining issues / external credentials required:
+- Live Resend email delivery requires `AUTH_RESEND_KEY` and a verified sender domain in `AUTH_EMAIL_FROM`.
+- Live Google OAuth callback completion requires `AUTH_GOOGLE_ID` and `AUTH_GOOGLE_SECRET` configured with `/api/auth/callback/google` redirect URIs.
+- Remote Prisma Postgres WAN latency remains the primary API latency contributor when running FastAPI locally against `pooled.db.prisma.io`.
+
+## Date: 2026-12-15
+Feature: Brand Logo & Favicon Update (`/Logo.png`)
+Status: COMPLETED
+
+Files created:
+- `apps/web/src/components/BrandLogo.tsx`
+
+Files modified:
+- `apps/web/src/app/layout.tsx`
+- `apps/web/src/app/globals.css`
+- `apps/web/src/app/dashboard/dashboard.css`
+- `apps/web/src/components/SiteNav.tsx`
+- `apps/web/src/components/dashboard/DashboardSidebar.tsx`
+- `apps/web/src/components/dashboard/DashboardShell.tsx`
+- `apps/web/src/components/rooms/JoinRoomClient.tsx`
+- `progress.md`
+
+Files removed:
+- `apps/web/src/app/icon.svg`
+
+Implementation details:
+- Verified `apps/web/public/Logo.png` (`991K`, `1536x1024`, RGBA PNG with transparent background and content bbox `858x604`).
+- Created reusable `BrandLogo` (`next/image` rendering `/Logo.png`) with tight transparent-padding framing (`.brand-logo-frame`, `.brand-logo-frame.is-compact`, `.brand-logo-img`) on `#f4f0e8` paper surface in dark mode so dark icon/text strokes keep clear contrast, and transparent surface under `.ls-app[data-theme="paper"]`.
+- Replaced previous `.brand-mark` / text lockups in `Brand` (`SiteNav`, `Footer`, `AuthShell`, `OnboardingFlow`, `error.tsx`, `not-found.tsx`, `DashboardClient`), `DashboardSidebar`, `DashboardShell` (loading, paused, and mobile header), and `JoinRoomClient`.
+- Removed `apps/web/src/app/icon.svg` and configured `metadata.icons` (`icon`, `shortcut`, `apple` -> `/Logo.png`) in `apps/web/src/app/layout.tsx`.
+
+Commands & tests executed:
+- `tsc --noEmit` (passed, 0 errors after final edit)
+- `eslint .` (passed, 0 errors/warnings after final edit)
+- `NEXT_DIST_DIR=.next-verify ./node_modules/.bin/next build` (all 21 routes built)
+- Live Next.js HTTP + headless Chrome check on port `3012`: `/Logo.png` returned `200 OK` (`image/png`), `/icon.svg` returned `404`, `/` and `/login` HTML emitted `<link rel="icon" href="/Logo.png" type="image/png"/>` and rendered `.brand-logo-frame`; screenshots visually verified clean framing with no clipping.
+- CodeRabbit CLI: unavailable in this environment (`coderabbit` / `cr` not installed).
+
+## Date: 2026-12-15 (Follow-up)
+Feature: Transparent Brand Logo Simplification (No Wrapper File / No Background Box)
+Status: COMPLETED
+
+Files modified:
+- `apps/web/src/components/SiteNav.tsx`
+- `apps/web/src/components/dashboard/DashboardSidebar.tsx`
+- `apps/web/src/components/dashboard/DashboardShell.tsx`
+- `apps/web/src/components/rooms/JoinRoomClient.tsx`
+- `apps/web/src/app/globals.css`
+- `apps/web/src/app/dashboard/dashboard.css`
+- `progress.md`
+
+Files removed:
+- `apps/web/src/components/BrandLogo.tsx`
+
+Implementation details:
+- Removed `BrandLogo.tsx` and moved `BrandMark` directly into `apps/web/src/components/SiteNav.tsx`.
+- Removed the `#f4f0e8` background pill and border from `.brand-logo` in `globals.css` and `.ls-app[data-theme="paper"]` in `dashboard.css` so `/Logo.png` renders completely transparently.
+
+Commands & tests executed:
+- `tsc --noEmit` (passed, 0 errors after final edit)
+- `eslint .` (passed, 0 errors/warnings after final edit)
+- `NEXT_DIST_DIR=.next-verify ./node_modules/.bin/next build` (all 21 routes built)
+- Live `/` render + headless Chrome screenshot verified transparent rendering with `/Logo.png` favicon links.
+
+## Date: 2026-12-16
+Feature: Delegate Passwordless Magic-Link Email Delivery from Auth.js to FastAPI Gmail SMTP
+Status: COMPLETED
+
+Files created:
+- `apps/api/app/routers/internal_email.py`
+
+Files modified:
+- `apps/api/pyproject.toml`
+- `apps/api/requirements.txt`
+- `apps/api/app/core/config.py`
+- `apps/api/app/main.py`
+- `apps/api/tests/test_security_rate_limit.py`
+- `apps/api/.env.example`
+- `apps/api/.env`
+- `apps/web/src/auth.ts`
+- `apps/web/src/lib/server/auth-adapter.ts`
+- `apps/web/src/lib/server/backend-token.ts`
+- `apps/web/src/components/auth/PasswordlessAuthForm.tsx`
+- `apps/web/.env.example`
+- `apps/web/.env`
+- `.env.example`
+- `docs/security/authentication-architecture.md`
+- `docs/setup/authentication-setup.md`
+- `docs/security/rate-limiting.md`
+- `progress.md`
+
+Files removed:
+- `apps/web/src/lib/server/resend-email.ts`
+
+Implementation details:
+- Added `email-validator==2.4.0` (`dnspython==2.9.2`) to `apps/api` for `EmailStr` validation.
+- Created `POST /internal/send-magic-link` in `apps/api/app/routers/internal_email.py` and registered it in `apps/api/app/main.py`.
+- Validated `x-internal-secret` against `BACKEND_TOKEN_SIGNING_KEY` via `hmac.compare_digest` (401 on missing/invalid secret), validated `to: EmailStr` and `url` (http/https, no control characters), and sent multipart `text/plain` + HTML magic-link emails via `smtplib.SMTP_SSL("smtp.gmail.com", 465)` inside `asyncio.to_thread`.
+- Replaced `next-auth/providers/resend` with a custom Edge-compatible HTTP `email` provider (`id: "email"`, `type: "email"`) in `apps/web/src/auth.ts` that calls `${SERVER_API_KEY}/internal/send-magic-link` with `x-internal-secret` and throws explicitly when `!res.ok`.
+- Moved `checkEmailRequestRateLimit` to `apps/web/src/lib/server/auth-adapter.ts`, updated `PasswordlessAuthForm.tsx` to invoke `signIn("email", ...)`, deleted `resend-email.ts`, and removed `AUTH_RESEND_KEY` across code and env files.
+
+Commands & tests executed:
+- `python -m compileall -q app`, `ruff check .`, `mypy app` (35 source files, 0 errors)
+- `python -m unittest discover -s tests -p "test_*.py" -v`: 19 unit tests ran & passed (1 DB E2E class skipped without `LETSPEAK_RUN_DB_TESTS=1`; `LETSPEAK_RUN_DB_TESTS=1` hit `TimeoutError` and `db.prisma.io` DNS resolution failure in this environment)
+- `tsc --noEmit` (passed, 0 errors), `eslint .` (passed, 0 errors/warnings), `NEXT_DIST_DIR=.next-verify ./node_modules/.bin/next build` (all 21 routes + 87.6 kB Edge Middleware compiled cleanly; temporary `.next-verify` cleaned)
+- CodeRabbit CLI: unavailable in this environment; changes manually reviewed.
+
+
+## Date: 2026-12-18
+Feature: Email/Password + Google OAuth Authentication, Conflict Prevention, Explicit Account Linking, Rate Limiting & OpenRouter AI Usage Controls
+Status: TESTED
+
+Files created:
+- `apps/api/alembic/versions/b7d4a1e9c302_enforce_normalized_email_and_oauth_uniqueness.py`
+- `apps/web/src/app/api/auth/signup/route.ts`
+- `apps/web/src/app/api/auth/link/google/route.ts`
+
+Files modified:
+- `apps/api/pyproject.toml`
+- `apps/api/uv.lock`
+- `apps/api/requirements.txt`
+- `apps/api/app/models.py`
+- `apps/api/app/core/config.py`
+- `apps/api/app/core/security.py`
+- `apps/api/app/core/rate_limit.py`
+- `apps/api/app/auth.py`
+- `apps/api/app/main.py`
+- `apps/api/app/modules/assistant/schemas.py`
+- `apps/api/app/modules/assistant/usage.py`
+- `apps/api/app/modules/assistant/provider.py`
+- `apps/api/app/modules/assistant/router.py`
+- `apps/api/tests/test_security_rate_limit.py`
+- `apps/api/tests/test_api_e2e.py`
+- `apps/web/src/auth.config.ts`
+- `apps/web/src/auth.ts`
+- `apps/web/src/app/api/auth/[...nextauth]/route.ts`
+- `apps/web/src/app/api/proxy/[...path]/route.ts`
+- `apps/web/src/lib/server/auth-adapter.ts`
+- `apps/web/src/lib/server/backend-token.ts`
+- `apps/web/src/lib/auth.ts`
+- `apps/web/src/components/auth/validation.ts`
+- `apps/web/src/components/auth/LoginForm.tsx`
+- `apps/web/src/components/auth/SignupForm.tsx`
+- `apps/web/src/app/dashboard/settings/page.tsx`
+- `apps/web/src/components/settings/SettingsView.tsx`
+- `.env.example`
+- `apps/api/.env.example`
+- `progress.md`
+
+Files removed:
+- `apps/api/app/routers/internal_email.py`
+- `apps/web/src/components/auth/PasswordlessAuthForm.tsx`
+
+Implementation details:
+- Removed SMTP magic-link delivery (`internal_email.py`, `PasswordlessAuthForm.tsx`, `SmtpEmailSettings`, and `AUTH_RESEND_KEY`/`SMTP_*` placeholders) and replaced it with immediate email+password registration/login alongside Google OAuth in Auth.js v5 (`Credentials` + `Google`).
+- Added `argon2-cffi==25.1.0` for Argon2id password hashing (`Type.ID`, `hash_password`, `verify_password`, `verify_dummy_password` timing guard) and normalized all emails via `trim().toLowerCase()`.
+- Added Alembic migration `b7d4a1e9c302` adding `uq_users_email_normalized` (`lower(btrim(email))` unique index), `ck_users_email_normalized` check constraint, and `uq_oauth_accounts_user_provider` (`(user_id, provider)` unique constraint).
+- Blocked silent same-email linking between Google OAuth and email/password accounts (409 Conflict with clear instructions) and handled concurrent signup races cleanly via `IntegrityError` handling.
+- Implemented explicit authenticated linking: Google-only users can add a password via `POST /auth/password` in Settings -> Account (and existing password users must supply `current_password`), and password users can explicitly link their matching verified Google account via `POST /api/auth/link/google` (signed `httpOnly` `letspeak_link_intent` cookie + session verification -> `POST /internal/auth/oauth/link`).
+- Added env-configurable PostgreSQL-backed rate limits (`rate_limit_buckets` with single-round-trip multi-bucket batching) for signup (`AUTH_SIGNUP_PER_HOUR`), login IP/email (`AUTH_LOGIN_IP_LIMIT`, `AUTH_LOGIN_EMAIL_LIMIT`), Google OAuth callbacks (`AUTH_OAUTH_IP_LIMIT` in both FastAPI and `/api/auth/[...nextauth]`), password/link operations (`AUTH_PASSWORD_USER_LIMIT`), and OpenRouter AI requests per user & per IP (`AI_RATE_LIMIT_PER_MINUTE`, `AI_RATE_LIMIT_PER_HOUR`, `AI_IP_RATE_LIMIT_PER_MINUTE`, `AI_IP_RATE_LIMIT_PER_HOUR`, `AI_IP_DAILY_REQUEST_LIMIT`).
+- Enhanced OpenRouter provider handling (`OPENROUTER_API_KEY` alias, `AssistantRateLimitError` -> 429 with `Retry-After`, `AssistantTimeoutError` -> 504, sanitized 503 errors) and added `GET /api/v1/assistant/usage`.
+
+Commands & tests executed:
+- `uv add argon2-cffi` & `uv export --frozen --no-dev --no-hashes --no-emit-project --no-header --no-annotate --format requirements-txt -o requirements.txt`: PASS
+- `uv run --env-file .env alembic upgrade head`: PASS (`b7d4a1e9c302 (head)`)
+- `ruff check .` & `mypy app`: PASS (0 errors across 34 source files)
+- `python -m unittest discover -s tests -p "test_*.py" -v`: 19 unit tests PASS (1 DB E2E class skipped without flag)
+- `LETSPEAK_RUN_DB_TESTS=1 uv run --env-file .env python -m unittest tests/test_api_e2e.py -v`: PASS (7/7 PostgreSQL isolated-schema E2E tests passed in 441.355s)
+- `node --experimental-strip-types` frontend validation & link-intent token check: PASS
+- `NEXT_DIST_DIR=.next-verify ./node_modules/.bin/next build`: PASS (22 routes + 87.6 kB Middleware)
+- Live Next.js (`next start`) + FastAPI (`uvicorn`) full-stack integration test (isolated schema): PASS (`FULLSTACK_WEB_API_E2E_OK` covering protected `/dashboard`/`/onboarding` redirects, 401 API rejections, `/api/auth/signup`, duplicate 409, Auth.js credentials login + invalid password rejection, `/api/proxy/auth/me`, `/api/proxy/auth/methods`, `/api/auth/ws-token`, `/api/auth/link/google`, and 429 on `/api/auth/callback/google`)
+- `tsc --noEmit` & `eslint .` after cleaning `.next-verify` and `tsconfig.json`: PASS (0 errors)
+- CodeRabbit CLI: unavailable in this environment (`coderabbit not found`, `cr not found`); manual security and diff review completed.
+
+Remaining issues / external credentials note:
+- Live Google OAuth round-trip against Google's servers requires valid `AUTH_GOOGLE_ID` and `AUTH_GOOGLE_SECRET` configured in `apps/web/.env` with `/api/auth/callback/google` authorized redirect URIs; live OpenRouter calls require a valid `AI_API_KEY` (or `OPENROUTER_API_KEY`) in `apps/api/.env`.
+
+
+## Date: 2026-12-19
+Feature: Wider Brand Logo Resizing & Scrollable Home Navbar
+Status: TESTED
+
+Files modified:
+- `apps/web/src/components/SiteNav.tsx`
+- `apps/web/src/app/globals.css`
+- `progress.md`
+
+Implementation details:
+- Updated `BrandMark` in `apps/web/src/components/SiteNav.tsx` to match the new wider `/Logo.png` intrinsic dimensions (`2688x1512`) with compact `sizes` (`84px` default, `68px` compact).
+- Updated `.brand-logo` (`84px x 42px`), `.brand-logo.is-compact` (`68px x 34px`), and `.brand-logo-img` in `apps/web/src/app/globals.css`, removing the previous `scale(1.55)` crop transform so the cursive wordmark renders small and unclipped.
+- Changed `.site-nav` from `position: fixed` to `position: absolute` in `apps/web/src/app/globals.css` and removed the scroll-state listener in `SiteNav.tsx`, so the home page navbar scrolls naturally with the page instead of staying fixed at the top.
+
+Commands & tests executed:
+- `NEXT_DIST_DIR=.next-verify ./node_modules/.bin/next build`: PASS (22 routes + 87.6 kB Middleware; `.next-verify` cleaned afterwards)
+- `tsc --noEmit` & `eslint .`: PASS (0 errors)
+
+
+## Date: 2026-12-19
+Feature: Pre-Launch Security Hardening Fixes
+Status: TESTED
+
+Files modified:
+- `apps/api/app/auth.py`
+- `apps/api/app/core/rate_limit.py`
+- `apps/api/app/main.py`
+- `apps/api/app/modules/assistant/provider.py`
+- `apps/api/tests/test_security_rate_limit.py`
+- `apps/web/next.config.ts`
+- `apps/web/package.json`
+- `apps/web/src/app/api/proxy/[...path]/route.ts`
+- `apps/web/src/auth.config.ts`
+- `apps/web/src/auth.ts`
+- `apps/web/src/middleware.ts`
+- `pnpm-lock.yaml`
+- `progress.md`
+
+Implementation details:
+- Moved user lookup and Argon2id password/dummy verification outside `immediate_transaction()` in `_verify_credentials_core` (`apps/api/app/auth.py`) so concurrent logins cannot hold the global PostgreSQL advisory write lock during CPU/memory-heavy hashing; also revoked existing opaque `sessions` rows on password change in `update_or_set_password`.
+- Hardened proxy IP trust in `apps/api/app/core/rate_limit.py` (`_is_trusted_proxy_ip` fails closed outside Vercel when `TRUSTED_PROXY_CIDRS` is empty; `x-vercel-forwarded-for` is only trusted when `VERCEL` runtime env is set).
+- Hardened `getClientIpFromHeaders()` in `apps/web/src/auth.ts` and header forwarding in `apps/web/src/app/api/proxy/[...path]/route.ts` to only trust/forward `x-vercel-forwarded-for` on Vercel, prefer `x-real-ip`, and fall back to the rightmost `x-forwarded-for` entry instead of the leftmost spoofable hop.
+- Disabled FastAPI `/docs`, `/redoc`, and `/openapi.json` when `APP_ENV=production` in `apps/api/app/main.py`.
+- Sanitized the unconfigured AI assistant error message in `apps/api/app/modules/assistant/provider.py` so env var names and file paths are not returned to clients.
+- Hardened redirect validators in `apps/web/src/middleware.ts` and `apps/web/src/auth.config.ts` to reject backslash paths (`\`).
+- Added HTTP security headers in `apps/web/next.config.ts` (`X-Content-Type-Options`, `X-Frame-Options: SAMEORIGIN`, `Referrer-Policy`, `Permissions-Policy` allowing `camera=(self), microphone=(self)`, baseline `Content-Security-Policy: frame-ancestors 'self'; base-uri 'self'; object-src 'none';`, and production `Strict-Transport-Security`).
+- Removed unused runtime dependency `grapify` from `apps/web/package.json` and updated `pnpm-lock.yaml`.
+
+Commands & tests executed:
+- `uv --directory apps/api run ruff check .`: PASS
+- `uv --directory apps/api run mypy app`: PASS (34 source files, 0 issues)
+- `uv --directory apps/api run python -m unittest discover -s tests -p "test_*.py" -v`: PASS (19/19 unit tests passed including new proxy-spoofing assertions; 1 PostgreSQL E2E class skipped without `LETSPEAK_RUN_DB_TESTS=1`)
+- `pnpm --filter @letspeak/web remove grapify`: PASS (-1 package in 4.2s)
+- `./node_modules/.bin/tsc -p apps/web/tsconfig.json --noEmit` & `eslint .`: PASS (0 errors)
+- `NEXT_DIST_DIR=.next-verify ./node_modules/.bin/next build`: PASS (22 routes + 87.6 kB Middleware; `.next-verify` removed and `tsconfig.json` restored afterwards)
+- `pnpm audit --prod`: 4 transitive `postcss` advisories (2 high, 2 moderate) under `next@15.5.29` (patched in `postcss >=8.5.23`); 0 advisories in `next-auth`, `react`, or `@designcodeio/threeui`.
+- CodeRabbit CLI: unavailable in this environment (`coderabbit not found`, `cr not found`).
+
+Remaining issues / pre-launch reminders:
+- Update `next` / transitive `postcss` (`>=8.5.23`) to clear the 4 build-time `postcss` advisories.
+- Set `TRUST_PROXY_HEADERS=true` and `TRUSTED_PROXY_CIDRS` accurately for the production host, add TURN relay for WebRTC privacy/NAT reliability, deploy FastAPI on a WebSocket-capable persistent runtime (not serverless `@vercel/python`), add Privacy Policy / Terms pages, add abuse reporting, and add an `og:image` banner.

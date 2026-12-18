@@ -4,8 +4,10 @@ import Link from "next/link";
 import { useEffect, useState, type ReactNode } from "react";
 import { ArrowRightIcon, MenuIcon } from "@/components/icons/AppIcons";
 import { fetchApiHealth } from "@/lib/api/health";
+import type { AuthUser } from "@/lib/auth";
 import { DashboardProvider, useDashboard } from "@/lib/hooks/useDashboardContext";
 import { DashboardSidebar } from "./DashboardSidebar";
+import { BrandMark } from "@/components/SiteNav";
 import { HelpSupportDialog } from "./HelpSupportDialog";
 
 function DashboardShellFrame({ children }: { children: ReactNode }) {
@@ -44,9 +46,31 @@ function DashboardShellFrame({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     let active = true;
+    try {
+      const cached = window.sessionStorage.getItem("letspeak.api.health");
+      if (cached) {
+        const parsed = JSON.parse(cached) as { status?: string; ts?: number };
+        if (parsed.status === "online" && typeof parsed.ts === "number" && Date.now() - parsed.ts < 60_000) {
+          setApiStatus("online");
+          return;
+        }
+      }
+    } catch {
+      // Ignore storage errors.
+    }
     fetchApiHealth()
       .then(() => {
-        if (active) setApiStatus("online");
+        if (active) {
+          setApiStatus("online");
+          try {
+            window.sessionStorage.setItem(
+              "letspeak.api.health",
+              JSON.stringify({ status: "online", ts: Date.now() }),
+            );
+          } catch {
+            // Ignore storage errors.
+          }
+        }
       })
       .catch(() => {
         if (active) setApiStatus("offline");
@@ -64,8 +88,7 @@ function DashboardShellFrame({ children }: { children: ReactNode }) {
       <div className="ls-app ls-state-screen" data-theme={themeAttr}>
         <div className="ls-state-card">
           <div className="ls-brand">
-            <span className="brand-mark" aria-hidden="true" />
-            <span className="ls-brand-word">letspeak</span>
+            <BrandMark priority />
           </div>
           <h1>Verifying your session…</h1>
           <div className="ls-skeleton" style={{ width: "80%" }} />
@@ -80,8 +103,7 @@ function DashboardShellFrame({ children }: { children: ReactNode }) {
       <div className="ls-app ls-state-screen" data-theme={themeAttr}>
         <div className="ls-state-card">
           <div className="ls-brand">
-            <span className="brand-mark" aria-hidden="true" />
-            <span className="ls-brand-word">letspeak</span>
+            <BrandMark priority />
           </div>
           <h1>Session check paused</h1>
           <p className="ls-muted-copy" role="alert">
@@ -118,8 +140,7 @@ function DashboardShellFrame({ children }: { children: ReactNode }) {
         </button>
 
         <Link href="/dashboard" className="ls-brand" aria-label="letspeak overview">
-          <span className="brand-mark" aria-hidden="true" />
-          <span className="ls-brand-word">letspeak</span>
+          <BrandMark compact decorative priority />
         </Link>
 
         <Link href="/dashboard/speak" className="ls-btn ls-btn-primary ls-btn-xs">
@@ -139,9 +160,15 @@ function DashboardShellFrame({ children }: { children: ReactNode }) {
   );
 }
 
-export function DashboardShell({ children }: { children: ReactNode }) {
+export function DashboardShell({
+  children,
+  initialUser,
+}: {
+  children: ReactNode;
+  initialUser?: AuthUser | null;
+}) {
   return (
-    <DashboardProvider>
+    <DashboardProvider initialUser={initialUser}>
       <DashboardShellFrame>{children}</DashboardShellFrame>
     </DashboardProvider>
   );

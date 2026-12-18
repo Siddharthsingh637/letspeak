@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
+import { BrandMark } from "@/components/SiteNav";
 import { ArrowRightIcon } from "@/components/icons/AppIcons";
 import { CameraPreview } from "@/components/solo/CameraPreview";
 import {
@@ -75,9 +76,8 @@ export function JoinRoomClient({ token }: { token: string }) {
     <div className="ls-join-screen">
       <div className="ls-join-card">
         <div className="ls-join-top">
-          <Link href="/" className="ls-brand">
-            <span className="brand-mark" aria-hidden="true" />
-            <span className="ls-brand-word">letspeak</span>
+          <Link href="/" className="ls-brand" aria-label="Let'sSpeak home">
+            <BrandMark decorative priority />
           </Link>
           <span className="ls-service-pill">Practice room invite</span>
         </div>

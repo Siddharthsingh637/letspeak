@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 
+import { auth } from "@/auth";
 import { BackendConfigError, buildBackendProxyUrl } from "@/lib/server/backend";
+import { signBackendUserToken } from "@/lib/server/backend-token";
 
 export const dynamic = "force-dynamic";
 
@@ -29,13 +31,30 @@ async function proxyRequest(request: NextRequest, context: RouteContext): Promis
     return NextResponse.json({ detail: "Invalid API request." }, { status: 400 });
   }
 
+  const session = await auth();
   const forwardHeaders = new Headers();
   const accept = request.headers.get("accept");
   if (accept) forwardHeaders.set("accept", accept);
   const contentType = request.headers.get("content-type");
   if (contentType) forwardHeaders.set("content-type", contentType);
-  const cookie = request.headers.get("cookie");
-  if (cookie) forwardHeaders.set("cookie", cookie);
+  if (process.env.TRUST_PROXY_HEADERS === "true") {
+    const xff = request.headers.get("x-forwarded-for");
+    if (xff) forwardHeaders.set("x-forwarded-for", xff);
+    const realIp = request.headers.get("x-real-ip");
+    if (realIp) forwardHeaders.set("x-real-ip", realIp);
+    const isVercel = process.env.VERCEL === "1" || process.env.VERCEL === "true";
+    if (isVercel) {
+      const vercelIp = request.headers.get("x-vercel-forwarded-for");
+      if (vercelIp) forwardHeaders.set("x-vercel-forwarded-for", vercelIp);
+    }
+  }
+  if (session?.user?.userId) {
+    const token = await signBackendUserToken(session.user.userId);
+    forwardHeaders.set("authorization", `Bearer ${token}`);
+  } else {
+    const cookie = request.headers.get("cookie");
+    if (cookie) forwardHeaders.set("cookie", cookie);
+  }
 
   let body: ArrayBuffer | undefined;
   if (request.method !== "GET" && request.method !== "HEAD") {

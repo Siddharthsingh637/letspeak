@@ -1,5 +1,6 @@
 "use client";
 
+import Image from "next/image";
 import Link from "next/link";
 import { useEffect, useState } from "react";
 
@@ -11,25 +12,43 @@ const LINKS = [
   { label: "FAQ", href: "/#faq" },
 ] as const;
 
+export function BrandMark({
+  compact = false,
+  decorative = false,
+  priority = false,
+}: {
+  compact?: boolean;
+  decorative?: boolean;
+  priority?: boolean;
+}) {
+  return (
+    <span
+      className={compact ? "brand-logo is-compact" : "brand-logo"}
+      aria-hidden={decorative || undefined}
+    >
+      <Image
+        src="/Logo.png"
+        alt={decorative ? "" : "letspeak"}
+        width={2688}
+        height={1512}
+        sizes={compact ? "68px" : "84px"}
+        priority={priority}
+        className="brand-logo-img"
+      />
+    </span>
+  );
+}
+
 export function Brand({ href = "/#home" }: { href?: string }) {
   return (
     <Link href={href} className="brand" aria-label="Let'sSpeak home">
-      <span className="brand-mark" aria-hidden="true" />
-      Let&rsquo;sSpeak
+      <BrandMark decorative priority />
     </Link>
   );
 }
 
 export function SiteNav() {
-  const [scrolled, setScrolled] = useState(false);
   const [open, setOpen] = useState(false);
-
-  useEffect(() => {
-    const onScroll = () => setScrolled(window.scrollY > 24);
-    onScroll();
-    window.addEventListener("scroll", onScroll, { passive: true });
-    return () => window.removeEventListener("scroll", onScroll);
-  }, []);
 
   useEffect(() => {
     if (!open) return;
@@ -53,7 +72,7 @@ export function SiteNav() {
   }, [open]);
 
   return (
-    <header className={`site-nav${scrolled || open ? " is-scrolled" : ""}`}>
+    <header className={`site-nav${open ? " is-scrolled" : ""}`}>
       <div className="container nav-inner">
         <Brand />
         <nav className="nav-links" aria-label="Primary">

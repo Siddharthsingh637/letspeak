@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
+import { BrandMark } from "@/components/SiteNav";
 import {
   AssistantIcon,
   CloseIcon,
@@ -68,8 +69,7 @@ export function DashboardSidebar({
             aria-label="letspeak overview"
             onClick={() => setMobileNavOpen(false)}
           >
-            <span className="brand-mark" aria-hidden="true" />
-            <span className="ls-brand-word">letspeak</span>
+            <BrandMark decorative priority />
           </Link>
 
           <button

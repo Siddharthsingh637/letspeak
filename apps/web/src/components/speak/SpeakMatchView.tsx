@@ -1,13 +1,22 @@
 "use client";
 
+import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { TopicReel } from "@/components/TopicReel";
 import { ArrowRightIcon, ClockIcon } from "@/components/icons/AppIcons";
 import { InterestSelector } from "@/components/speak/InterestSelector";
-import { MatchFound } from "@/components/speak/MatchFound";
-import { VideoConversation } from "@/components/speak/VideoConversation";
 import { WS_BASE_URL } from "@/lib/api/client";
+import { fetchWsToken } from "@/lib/auth";
+
+const MatchFound = dynamic(
+  () => import("@/components/speak/MatchFound").then((mod) => mod.MatchFound),
+  { ssr: false },
+);
+const VideoConversation = dynamic(
+  () => import("@/components/speak/VideoConversation").then((mod) => mod.VideoConversation),
+  { ssr: false },
+);
 import {
   cancelPartnerMatching,
   DURATION_OPTIONS,
@@ -101,37 +110,45 @@ export function SpeakMatchView() {
   useEffect(() => {
     if (!inQueue) return;
 
-    const ws = new WebSocket(`${WS_BASE_URL}/ws/matching`);
-    wsRef.current = ws;
-
-    ws.onmessage = (evt) => {
-      try {
-        const data = JSON.parse(String(evt.data)) as Record<string, unknown>;
-        if (data.type === "match_found" && data.match) {
-          const m = data.match as ActiveMatch;
-          pendingMatchRef.current = m;
-          if (spinTimerRef.current) {
-            clearTimeout(spinTimerRef.current);
-            spinTimerRef.current = null;
-          }
-          setActiveMatch(m);
-          const topicItem = toTopicItem(m.topic);
-          setReelTargetTopic(topicItem);
-          setSelectedTopic(topicItem);
-          setPhase("matched");
-        } else if (data.type === "match_cancelled") {
-          if (spinTimerRef.current) {
-            clearTimeout(spinTimerRef.current);
-            spinTimerRef.current = null;
-          }
-          setPhase("setup");
-        }
-      } catch {
-        // Ignore malformed packets.
-      }
-    };
-
     let effectCancelled = false;
+    let ws: WebSocket | null = null;
+
+    void fetchWsToken()
+      .then((wsToken) => {
+        if (effectCancelled) return;
+        ws = new WebSocket(`${WS_BASE_URL}/ws/matching?token=${encodeURIComponent(wsToken)}`);
+        wsRef.current = ws;
+
+        ws.onmessage = (evt) => {
+          try {
+            const data = JSON.parse(String(evt.data)) as Record<string, unknown>;
+            if (data.type === "match_found" && data.match) {
+              const m = data.match as ActiveMatch;
+              pendingMatchRef.current = m;
+              if (spinTimerRef.current) {
+                clearTimeout(spinTimerRef.current);
+                spinTimerRef.current = null;
+              }
+              setActiveMatch(m);
+              const topicItem = toTopicItem(m.topic);
+              setReelTargetTopic(topicItem);
+              setSelectedTopic(topicItem);
+              setPhase("matched");
+            } else if (data.type === "match_cancelled") {
+              if (spinTimerRef.current) {
+                clearTimeout(spinTimerRef.current);
+                spinTimerRef.current = null;
+              }
+              setPhase("setup");
+            }
+          } catch {
+            // Ignore malformed packets.
+          }
+        };
+      })
+      .catch(() => {
+        // Polling fallback below still detects matches if WS token fetch fails transiently.
+      });
 
     const poll = setInterval(() => {
       void fetchMatchingStatus()
@@ -174,7 +191,9 @@ export function SpeakMatchView() {
       effectCancelled = true;
       clearInterval(poll);
       clearInterval(countdown);
-      ws.close();
+      if (ws) {
+        ws.close();
+      }
       wsRef.current = null;
     };
   }, [inQueue]);

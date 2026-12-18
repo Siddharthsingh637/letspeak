@@ -5,6 +5,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel
 
+from app.core.rate_limit import POLICY_GENERAL_READ, POLICY_GENERAL_WRITE, rate_limit_dependency
 from app.core.security import UserOut, get_current_user
 from app.services.topic_service import (
     TOPIC_CATEGORIES,
@@ -40,7 +41,11 @@ def _to_out(item: TopicItem) -> TopicOut:
     )
 
 
-@router.get("", response_model=WheelTopicsOut)
+@router.get(
+    "",
+    response_model=WheelTopicsOut,
+    dependencies=[Depends(rate_limit_dependency(POLICY_GENERAL_READ, scope_by="user"))],
+)
 async def list_topics(
     _current_user: Annotated[UserOut, Depends(get_current_user)],
     categories: Annotated[list[str] | None, Query()] = None,
@@ -54,7 +59,11 @@ async def list_topics(
     )
 
 
-@router.post("/random", response_model=TopicOut)
+@router.post(
+    "/random",
+    response_model=TopicOut,
+    dependencies=[Depends(rate_limit_dependency(POLICY_GENERAL_WRITE, scope_by="user"))],
+)
 async def pick_random_topic(
     _current_user: Annotated[UserOut, Depends(get_current_user)],
     categories: Annotated[list[str] | None, Query()] = None,

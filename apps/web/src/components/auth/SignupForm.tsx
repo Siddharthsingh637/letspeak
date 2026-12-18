@@ -1,98 +1,118 @@
 "use client";
 
 import Link from "next/link";
-import { useRouter, useSearchParams } from "next/navigation";
+import { useSearchParams } from "next/navigation";
+import { signIn } from "next-auth/react";
 import { useEffect, useState } from "react";
-import { AuthError, fetchMe, signup } from "@/lib/auth";
+import { GoogleOAuthButton, mapAuthError, safeNextPath } from "./LoginForm";
 import { PasswordField } from "./PasswordField";
 import { TextField } from "./TextField";
 import {
+  normalizeEmail,
   validateConfirm,
   validateEmail,
   validateName,
   validatePassword,
 } from "./validation";
 
-type Errors = {
-  full_name?: string;
-  email?: string;
-  password?: string;
-  confirm_password?: string;
-};
-
-function safeNextPath(raw: string | null): string {
-  if (!raw || !raw.startsWith("/") || raw.startsWith("//")) return "/dashboard";
-  return raw;
-}
-
-export function SignupForm() {
-  const router = useRouter();
+export function SignupForm({ googleEnabled }: { googleEnabled: boolean }) {
   const searchParams = useSearchParams();
   const nextPath = safeNextPath(searchParams.get("next"));
+  const urlError = mapAuthError(searchParams.get("error"), searchParams.get("code"));
+
   const [fullName, setFullName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
-  const [errors, setErrors] = useState<Errors>({});
-  const [formError, setFormError] = useState<string | null>(null);
+  const [errors, setErrors] = useState<{
+    fullName?: string;
+    email?: string;
+    password?: string;
+    confirmPassword?: string;
+  }>({});
+  const [formError, setFormError] = useState<string | null>(urlError);
   const [submitting, setSubmitting] = useState(false);
+  const [submittingGoogle, setSubmittingGoogle] = useState(false);
 
-  // Already signed in? Go straight to destination.
   useEffect(() => {
-    let cancelled = false;
-    fetchMe()
-      .then(() => {
-        if (!cancelled) router.replace(nextPath);
-      })
-      .catch(() => {
-        // Not signed in (or API unreachable) — show the form.
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [router, nextPath]);
-
-  function runValidation(): Errors {
-    return {
-      full_name: validateName(fullName),
-      email: validateEmail(email),
-      password: validatePassword(password),
-      confirm_password: validateConfirm(password, confirmPassword),
-    };
-  }
+    setFormError(urlError);
+  }, [urlError]);
 
   async function onSubmit(event: React.FormEvent) {
     event.preventDefault();
-    setFormError(null);
-    const next = runValidation();
-    setErrors(next);
-    if (Object.values(next).some(Boolean)) return;
+    const nextErrors = {
+      fullName: validateName(fullName),
+      email: validateEmail(email),
+      password: validatePassword(password, email),
+      confirmPassword: validateConfirm(password, confirmPassword),
+    };
+    setErrors(nextErrors);
+    if (
+      nextErrors.fullName ||
+      nextErrors.email ||
+      nextErrors.password ||
+      nextErrors.confirmPassword
+    ) {
+      return;
+    }
 
+    const normalizedEmail = normalizeEmail(email);
+    setFormError(null);
     setSubmitting(true);
     try {
-      await signup({
-        full_name: fullName.trim(),
-        email: email.trim().toLowerCase(),
-        password,
+      const signupRes = await fetch("/api/auth/signup", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Accept: "application/json" },
+        credentials: "include",
+        body: JSON.stringify({
+          full_name: fullName.trim(),
+          email: normalizedEmail,
+          password,
+        }),
       });
-      router.push(nextPath);
-      router.refresh();
-    } catch (error) {
-      if (error instanceof AuthError) {
-        const fieldErrors = error.fieldErrors;
-        setErrors({
-          full_name: fieldErrors.full_name,
-          email: fieldErrors.email,
-          password: fieldErrors.password,
-        });
-        setFormError(error.message);
-      } else {
-        setFormError("Something went wrong. Please try again.");
+      const signupData = (await signupRes.json().catch(() => null)) as { detail?: unknown } | null;
+      if (!signupRes.ok) {
+        const message =
+          signupData && typeof signupData.detail === "string"
+            ? signupData.detail
+            : "Could not create your account right now. Please try again.";
+        setFormError(message);
+        return;
       }
+
+      const signInResult = await signIn("credentials", {
+        email: normalizedEmail,
+        password,
+        redirect: false,
+        redirectTo: nextPath === "/dashboard" ? "/onboarding" : nextPath,
+      });
+      if (!signInResult || signInResult.error) {
+        setFormError(
+          "Your account was created, but automatic sign-in failed. Please log in with your email and password.",
+        );
+        return;
+      }
+      window.location.assign(signInResult.url || "/onboarding");
+    } catch {
+      setFormError("Cannot reach the authentication server right now. Please try again.");
     } finally {
       setSubmitting(false);
     }
   }
+
+  async function onGoogleSignIn() {
+    if (!googleEnabled || submitting || submittingGoogle) return;
+    setFormError(null);
+    setSubmittingGoogle(true);
+    try {
+      await signIn("google", { redirectTo: nextPath });
+    } catch {
+      setFormError("Could not start Google sign-in. Please try again.");
+      setSubmittingGoogle(false);
+    }
+  }
+
+  const busy = submitting || submittingGoogle;
 
   return (
     <>
@@ -101,29 +121,42 @@ export function SignupForm() {
         Start <span className="accent-word">speaking</span> today.
       </h1>
       <p className="auth-intro">
-        Your first conversation is one topic spin away. Create an account to
-        choose your interests and meet your first speaking partner.
+        Create your account with Google or your email and password to choose your interests and
+        meet your speaking partner.
       </p>
 
-      <form className="auth-form" onSubmit={onSubmit} noValidate>
-        {formError ? (
-          <p className="form-alert" role="alert">
-            {formError}
-          </p>
-        ) : null}
+      {formError ? (
+        <p className="form-alert" role="alert">
+          {formError}
+        </p>
+      ) : null}
 
+      <GoogleOAuthButton
+        googleEnabled={googleEnabled}
+        busy={busy}
+        submittingGoogle={submittingGoogle}
+        onClick={() => void onGoogleSignIn()}
+      />
+
+      <div className="auth-divider" aria-hidden="true">
+        <span>or sign up with email</span>
+      </div>
+
+      <form className="auth-form" onSubmit={(e) => void onSubmit(e)} noValidate>
         <TextField
-          id="full_name"
+          id="full-name"
           label="Full name"
+          type="text"
           value={fullName}
           onChange={(value) => {
             setFullName(value);
-            if (errors.full_name) setErrors((e) => ({ ...e, full_name: undefined }));
+            if (errors.fullName) setErrors((prev) => ({ ...prev, fullName: undefined }));
           }}
-          error={errors.full_name}
+          error={errors.fullName}
           autoComplete="name"
           placeholder="Your name"
         />
+
         <TextField
           id="email"
           label="Email"
@@ -132,35 +165,38 @@ export function SignupForm() {
           value={email}
           onChange={(value) => {
             setEmail(value);
-            if (errors.email) setErrors((e) => ({ ...e, email: undefined }));
+            if (errors.email) setErrors((prev) => ({ ...prev, email: undefined }));
           }}
           error={errors.email}
           autoComplete="email"
           placeholder="you@example.com"
         />
+
         <PasswordField
           id="password"
           label="Password"
           value={password}
           onChange={(value) => {
             setPassword(value);
-            if (errors.password) setErrors((e) => ({ ...e, password: undefined }));
+            if (errors.password) setErrors((prev) => ({ ...prev, password: undefined }));
           }}
           error={errors.password}
-          hint="At least 8 characters."
+          hint="At least 8 characters"
           autoComplete="new-password"
           placeholder="Create a password"
         />
+
         <PasswordField
-          id="confirm_password"
+          id="confirm-password"
           label="Confirm password"
           value={confirmPassword}
           onChange={(value) => {
             setConfirmPassword(value);
-            if (errors.confirm_password)
-              setErrors((e) => ({ ...e, confirm_password: undefined }));
+            if (errors.confirmPassword) {
+              setErrors((prev) => ({ ...prev, confirmPassword: undefined }));
+            }
           }}
-          error={errors.confirm_password}
+          error={errors.confirmPassword}
           autoComplete="new-password"
           placeholder="Repeat your password"
         />
@@ -168,12 +204,11 @@ export function SignupForm() {
         <button
           type="submit"
           className="btn btn-primary form-submit"
-          disabled={submitting}
+          disabled={busy}
         >
           {submitting ? (
             <>
-              <span className="spinner" aria-hidden="true" /> Creating your
-              account…
+              <span className="spinner" aria-hidden="true" /> Creating account…
             </>
           ) : (
             "Create account"
